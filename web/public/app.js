@@ -223,6 +223,13 @@ async function updateStatus() {
                 myPlayerName = null;
             }
         }
+        if (!myPlayerName && typeof authUsername !== 'undefined' && authUsername) {
+            const me = data.players.find(p => p.name.toLowerCase() === authUsername.toLowerCase());
+            if (me) {
+                myPlayerName = me.name;
+                localStorage.setItem(STORAGE_KEY, myPlayerName);
+            }
+        }
 
         // Update status badge
         if (data.isRunning) {
@@ -544,8 +551,12 @@ window.acceptOffer = async (offerId) => {
         if (response.ok) {
             // Open game for acceptor (only if gameId is valid)
             if (data.gameId) {
-                openGameWindow(`game.html?gameId=${data.gameId}&player=${playerName}`, data.gameId);
+                openedGames.add(data.gameId);
+                sessionStorage.setItem('openedGames', JSON.stringify([...openedGames]));
+                openGameWindow(`game.html?gameId=${data.gameId}&player=${encodeURIComponent(playerName)}`, data.gameId);
                 showMessage(`Game started! Tab opened for ${playerName}`, 'success');
+            } else if (data.gameStarted === false) {
+                showMessage(data.message || 'Joined lobby, waiting for other players...', 'success');
             } else {
                 showMessage('Game created but no ID returned', 'error');
             }
@@ -568,8 +579,9 @@ async function updateActiveGames() {
         // Auto-open game tab for human players when their game starts
         if (myPlayerName) {
             for (const game of data.games) {
-                const isMyGame = game.player1.toLowerCase() === myPlayerName.toLowerCase() ||
-                    game.player2.toLowerCase() === myPlayerName.toLowerCase();
+                const isMyGame = (game.players && game.players.some(p => p.name.toLowerCase() === myPlayerName.toLowerCase())) ||
+                    (game.player1 && game.player1.toLowerCase() === myPlayerName.toLowerCase()) ||
+                    (game.player2 && game.player2.toLowerCase() === myPlayerName.toLowerCase());
 
                 if (isMyGame && !game.isGameOver && !openedGames.has(game.gameId)) {
                     // New game involving this player - open it in a new tab
@@ -781,10 +793,12 @@ const geomOptions4x4 = document.getElementById('geom-options-4x4');
 const handleVariantUIChange = () => {
     let hasKungFu = false;
     let hasFreestyle = false;
+    let hasSecret = false;
 
     offerVariantCheckboxes.forEach(cb => {
         if (cb.checked && cb.value === 'kungfu') hasKungFu = true;
         if (cb.checked && cb.value === 'freestyle') hasFreestyle = true;
+        if (cb.checked && cb.value === 'secret') hasSecret = true;
     });
 
     const geometry = document.querySelector('input[name="geometry"]:checked')?.value || 'standard';
@@ -839,15 +853,15 @@ createOfferForm.addEventListener('submit', async (e) => {
     let startPos = 'random';
     let cooldown = 10; // Default 10 seconds
 
-    if (checkedVariants.includes('freestyle') && startPosInput) {
-        const val = startPosInput.value.trim();
+    if (checkedVariants.includes('freestyle') && offerStartPosInput) {
+        const val = offerStartPosInput.value.trim();
         if (val && val.toLowerCase() !== 'random') {
             startPos = val;
         }
     }
 
-    if (checkedVariants.includes('kungfu') && cooldownInput) {
-        cooldown = parseInt(cooldownInput.value) || 10;
+    if (checkedVariants.includes('kungfu') && offerCooldownInput) {
+        cooldown = parseInt(offerCooldownInput.value) || 10;
     }
 
     // Get selected targets
@@ -898,7 +912,7 @@ createOfferForm.addEventListener('submit', async (e) => {
         if (response.ok) {
             if (data.gameStarted && data.gameId) {
                 // Only open tab if game actually started with valid ID
-                openGameWindow(`game.html?gameId=${data.gameId}&player=${playerName}`, data.gameId);
+                openGameWindow(`game.html?gameId=${data.gameId}&player=${encodeURIComponent(player1)}`, data.gameId);
                 showMessage(data.message, 'success');
             } else if (!data.gameStarted) {
                 showMessage('Offer posted! Waiting for opponent...', 'success');

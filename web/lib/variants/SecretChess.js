@@ -15,9 +15,52 @@ class SecretChess extends BaseVariant {
         this.game.secretSetupPhase = true;
     }
 
+    autoSetupForComputer(color) {
+        if (this.setupComplete[color]) return;
+        const secretOptions = this.game.secretOptions || { queens: 2, kings: 1, elizabeths: 0 };
+        const pawns = [];
+        for (let x = 0; x < this.game.board.width; x++) {
+            for (let y = 0; y < this.game.board.height; y++) {
+                const piece = this.game.board.getPiece(x, y);
+                if (piece && piece.color === color && piece.type === 'pawn') {
+                    pawns.push({ x, y });
+                }
+            }
+        }
+        pawns.sort(() => Math.random() - 0.5);
+
+        const typesToAssign = [];
+        for (let i = 0; i < (secretOptions.queens || 0); i++) typesToAssign.push('queen');
+        for (let i = 0; i < (secretOptions.kings || 0); i++) typesToAssign.push('king');
+        for (let i = 0; i < (secretOptions.elizabeths || 0); i++) typesToAssign.push('queen_elizabeth');
+
+        const secrets = [];
+        for (let i = 0; i < Math.min(pawns.length, typesToAssign.length); i++) {
+            secrets.push({ x: pawns[i].x, y: pawns[i].y, type: typesToAssign[i] });
+        }
+        this.handleAction({ type: 'secret_setup', secrets }, color);
+    }
+
+    startGameHook() {
+        this.game.players.forEach(p => {
+            if (this.game.playerTypes && this.game.playerTypes[p.color] === 'computer') {
+                this.autoSetupForComputer(p.color);
+            }
+        });
+        if (this.game.secretSetupPhase) {
+            return true; // Wait for human player(s) to finish secret setup before scheduling moves
+        }
+        return false;
+    }
+
     isValidMove(startX, startY, endX, endY, isWhiteTurn) {
         if (this.game.secretSetupPhase) return false;
         return true;
+    }
+
+    validateMove(fromFile, fromRank, toFile, toRank, color) {
+        if (this.game.secretSetupPhase) return 'Setup phase in progress';
+        return null;
     }
 
     modifyGameStatePayload(payload, playerColor) {
@@ -79,19 +122,27 @@ class SecretChess extends BaseVariant {
             if (allDone) {
                 this.game.secretSetupPhase = false;
                 this.game.lastMoveTime = Date.now();
+                const currentColor = this.game.getCurrentColor();
+                if (this.game.playerTypes && this.game.playerTypes[currentColor] === 'computer') {
+                    this.game._waitForComputersReady(() => {
+                        if (!this.game.isGameOver) {
+                            this.game.scheduleComputerMove();
+                        }
+                    });
+                }
             }
             return true;
         }
         return false;
     }
 
-    onCheckmate(isWhite) {
+    onCheckmate(color) {
         // Find all active kings
         const kings = [];
         for (let y = 0; y < 8; y++) {
             for (let x = 0; x < 8; x++) {
                 const piece = this.game.board.getPiece(x, y);
-                if (piece && piece.type === 'king' && piece.isWhite === isWhite && !piece.frozen) {
+                if (piece && piece.type === 'king' && piece.color === color && !piece.frozen) {
                     kings.push({x, y, piece});
                 }
             }
@@ -106,7 +157,7 @@ class SecretChess extends BaseVariant {
             for (let y = 0; y < 8; y++) {
                 for (let x = 0; x < 8; x++) {
                     const enemyPiece = this.game.board.getPiece(x, y);
-                    if (enemyPiece && enemyPiece.isWhite !== isWhite) {
+                    if (enemyPiece && enemyPiece.color !== color) {
                         if (enemyPiece.isValidMove(this.game.board, x, y, king.x, king.y)) {
                             attacked = true;
                             break;

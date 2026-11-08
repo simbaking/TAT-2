@@ -37,7 +37,7 @@ class ComputerPlayer {
         } else {
             // Use Stockfish for levels 0-20
             this.currentWorkerVariant = 'standard';
-            // Lazy load worker when actually needed in getBestMove
+            this.init('standard');
         }
     }
 
@@ -161,9 +161,15 @@ class ComputerPlayer {
             this.sendCommand('setoption name UCI_ShowWDL value true');
             this.sendCommand('setoption name Hash value 16');
             this.sendCommand('setoption name Threads value 1');
+            this.sendCommand(`setoption name UCI_Chess960 value ${this.chess960Mode ? 'true' : 'false'}`);
             setTimeout(() => {
                 this.setSkillLevel(this.level);
                 this.isReady = true;
+                if (this.pendingRequest && !this.pendingCallback) {
+                    const req = this.pendingRequest;
+                    this.pendingRequest = null;
+                    this.getBestMove(req.fen, req.callback, req.remainingTimeMs, req.variant);
+                }
             }, 200);
         } else if (msg.type === 'heartbeat') {
             this.lastHeartbeat = Date.now();
@@ -373,10 +379,6 @@ class ComputerPlayer {
                     const req = this.pendingRequest;
                     this.pendingRequest = null;
                     this.getBestMove(req.fen, req.callback, req.remainingTimeMs, req.variant);
-                } else {
-                    // START MULTI-MOVE PONDERING
-                    console.log(`[COMPUTER] Starting multi-move ponder...`);
-                    this.startMultiPondering(this.currentFen, move);
                 }
             }
         }
@@ -575,6 +577,8 @@ class ComputerPlayer {
      * Variants supported: chess, atomic, 3check, horde, kingofthehill, racingkings
      */
     getUciVariant(variant) {
+        if (!variant) return 'chess';
+        const parts = String(variant).split(',').map(v => v.trim());
         const variantMap = {
             'standard': 'chess',
             'freestyle': 'chess',  // Chess960 is handled via UCI_Chess960 option
@@ -589,7 +593,12 @@ class ComputerPlayer {
             'kungfu': 'chess',      // Kung Fu uses standard chess evaluation
             'crazyhouse': 'crazyhouse'
         };
-        return variantMap[variant] || 'chess';
+        for (const p of parts) {
+            if (variantMap[p] && variantMap[p] !== 'chess') {
+                return variantMap[p];
+            }
+        }
+        return 'chess';
     }
 
     /**
@@ -601,11 +610,12 @@ class ComputerPlayer {
         // Switch worker dynamically if needed
         const uciVariant = this.getUciVariant(variant);
         const requiredWorker = ['chess', 'chess960'].includes(uciVariant) ? 'standard' : 'crazyhouse';
-        if (this.level > 0 && this.currentWorkerVariant !== requiredWorker) {
-            console.log(`[COMPUTER] Switching worker from ${this.currentWorkerVariant} to ${requiredWorker}`);
+        if (this.level > 0 && (!this.worker || this.currentWorkerVariant !== requiredWorker)) {
+            if (this.worker && this.currentWorkerVariant !== requiredWorker) {
+                console.log(`[COMPUTER] Switching worker from ${this.currentWorkerVariant} to ${requiredWorker}`);
+            }
+            this.currentUciVariant = null;
             this.init(requiredWorker);
-            this.pendingRequest = { fen, callback, remainingTimeMs, variant };
-            return;
         }
 
         // Stop pondering if active
@@ -769,15 +779,19 @@ class ComputerPlayer {
         }
 
         // Send position and start search
+        // Note: stockfish.js and fairy-stockfish run uci_command synchronously on the worker thread,
+        // so 'go infinite' blocks the worker event loop forever and cannot receive 'stop'.
+        // Use 'go movetime' so Stockfish's internal C++ time manager stops the search cleanly.
         this.sendCommand(`position fen ${fen}`);
         if (this.level === 0.5) {
             this.sendCommand('go depth 1');
-        } else if (this.level === -0.5) {
+        } else if (this.level === 0) {
             this.multiPvEvals = [];
             this.sendCommand('setoption name MultiPV value 200');
             this.sendCommand('go depth 1');
         } else {
-            this.sendCommand('go infinite');
+            const searchTimeMs = Math.max(50, Math.min(2000, consistencyTime));
+            this.sendCommand(`go movetime ${searchTimeMs}`);
         }
 
         // Bug 1 fix: Safety timeout — if Stockfish never responds (e.g. checkmate position),

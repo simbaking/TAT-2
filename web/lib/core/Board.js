@@ -5,7 +5,9 @@ class Board {
         this.width = width;
         this.height = height;
         this.grid = Array(width).fill(null).map(() => Array(height).fill(null));
-        this.setupBoard();
+        if (width === 8 && height === 8) {
+            this.setupBoard();
+        }
     }
 
     setupHexBoard(is3Player) {

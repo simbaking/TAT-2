@@ -276,14 +276,20 @@ class TournamentAI {
         // Select optimal time control
         const timeControl = ai.selectTimeControl(remainingTime);
 
-        // Select target opponent
-        const opponents = availablePlayers.filter(p =>
-            p.getName() !== player.getName() && !p.isBusy()
+        // Select target opponent (prefer idle players, but fall back to busy players in games so CPUs still post offers when everyone else is playing)
+        let opponents = (availablePlayers || []).filter(p =>
+            p.getName() !== player.getName() && !p.isBusy() && !p.eliminated
         );
+
+        if (opponents.length === 0 && typeof tournament.getPlayers === 'function') {
+            opponents = tournament.getPlayers().filter(p =>
+                p.getName() !== player.getName() && !p.eliminated
+            );
+        }
 
         const target = ai.selectTarget(player, opponents);
 
-        if (!target) return null;
+        if (!target && opponents.length === 0) return null;
 
         return {
             opponent: target,

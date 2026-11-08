@@ -241,6 +241,8 @@ function createGame(playersArray, timeControlMinutes, incrementSeconds = 0, time
         }
     }
 
+    let game = null;
+
     const handleGameEnd = (result) => {
         console.log(`Game ${gameId} ended. Winner: ${result.winner}, Reason: ${result.reason}`);
 
@@ -248,14 +250,16 @@ function createGame(playersArray, timeControlMinutes, incrementSeconds = 0, time
 
         try {
             if (endedPlayers.every(p => p)) {
-                const duration = game.getDuration();
-                tournament.recordGameResult(game.players.map(p => p.name), result.winner, duration, game.variant);
+                const duration = game ? game.getDuration() : 0;
+                const playerNames = game && game.players ? game.players.map(p => p.name) : gamePlayers;
+                const gameVariant = game ? game.variant : variant;
+                tournament.recordGameResult(playerNames, result.winner, duration, gameVariant);
             }
         } catch (e) {
             console.error(`Error recording game result for game ${gameId}:`, e);
         } finally {
             endedPlayers.forEach(p => { if (p) p.setBusy(false); });
-            if (game.cleanup) game.cleanup();
+            if (game && game.cleanup) game.cleanup();
 
             // Delay game deletion to give clients time to see the final game state
             setTimeout(() => {
@@ -268,79 +272,75 @@ function createGame(playersArray, timeControlMinutes, incrementSeconds = 0, time
         }
     };
 
-    // If restoring, we might want to pass existing game state?
-    // `createGame` creates a NEW ChessGame instance.
-    // To restore, we need to inject the state.
-    // Or better: `createGame` only for NEW games, and a separate `restoreGame` for loading?
-    // `ChessGame.fromJSON` is static factory.
-    // So `createGame` is NOT suitable for restoration if we use `fromJSON`.
-    // Correct! `createGame` call `new ChessGame(...)`.
-    // So `loadState` should use `ChessGame.fromJSON` and then wire up the handler.
+    try {
+        // Assign colors based on position in randomized array
+        const colorNames = ['white', 'black', 'red', 'blue', 'green', 'yellow'];
+        const assignedPlayers = gamePlayers.map((name, index) => ({
+            name,
+            color: colorNames[index] || `color${index}`
+        }));
 
-    // BUT `createGame` logic for "New Game" needs to stay.
-    // Assign colors based on position in randomized array
-    const colorNames = ['white', 'black', 'red', 'blue', 'green', 'yellow'];
-    const assignedPlayers = gamePlayers.map((name, index) => ({
-        name,
-        color: colorNames[index] || `color${index}`
-    }));
+        const playerElosMap = {};
+        tPlayers.forEach((p, idx) => {
+            playerElosMap[assignedPlayers[idx].color] = p.getElo();
+        });
 
-    const playerElosMap = {};
-    tPlayers.forEach((p, idx) => {
-        playerElosMap[assignedPlayers[idx].color] = p.getElo();
-    });
-
-    const game = new ChessGame(
-        assignedPlayers,
-        gameId,
-        timeControlMinutes,
-        handleGameEnd, // timeControlOrGameOver
-        incrementSeconds,
-        timeStages,
-        variant,
-        startPos,
-        cooldownSeconds,
-        playerElosMap
-    );
-    if (secretOptions) {
-        game.secretOptions = secretOptions;
-    }
-
-    // Set busy state for all human players
-    tPlayers.forEach(p => {
-        if (!p.isComputerPlayer()) {
-            p.setBusy(true);
+        game = new ChessGame(
+            assignedPlayers,
+            gameId,
+            timeControlMinutes,
+            handleGameEnd, // timeControlOrGameOver
+            incrementSeconds,
+            timeStages,
+            variant,
+            startPos,
+            cooldownSeconds,
+            playerElosMap
+        );
+        if (secretOptions) {
+            game.secretOptions = secretOptions;
         }
-    });
 
-    game.getTournamentTimeRemaining = () => tournament.getRemainingTime();
+        // Set busy state for all human players
+        tPlayers.forEach(p => {
+            if (!p.isComputerPlayer()) {
+                p.setBusy(true);
+            }
+        });
 
-    // Use each player's persistent engine (already warm) instead of creating a
-    // brand-new ComputerPlayer per game, which would trigger a Stockfish boot delay.
-    let hasComputer = false;
-    let isAllComputers = true;
+        game.getTournamentTimeRemaining = () => tournament.getRemainingTime();
 
-    assignedPlayers.forEach((assigned, idx) => {
-        const p = tPlayers[idx];
-        if (p.isComputerPlayer()) {
-            hasComputer = true;
-            game.setPlayerType(assigned.color, 'computer', p.getLevel(), p.getEngine());
-        } else {
-            isAllComputers = false;
+        // Use each player's persistent engine (already warm) instead of creating a
+        // brand-new ComputerPlayer per game, which would trigger a Stockfish boot delay.
+        let hasComputer = false;
+        let isAllComputers = true;
+
+        assignedPlayers.forEach((assigned, idx) => {
+            const p = tPlayers[idx];
+            if (p.isComputerPlayer()) {
+                hasComputer = true;
+                game.setPlayerType(assigned.color, 'computer', p.getLevel(), p.getEngine());
+            } else {
+                isAllComputers = false;
+            }
+            p.setBusy(true, gameId);
+        });
+
+        activeGames.set(gameId, game);
+
+        if (hasComputer) {
+            console.log(`Starting game ${gameId} (variant: ${variant}, players: ${assignedPlayers.map(p => p.name).join(', ')})`);
+            game.startGame();
         }
-        p.setBusy(true, gameId);
-    });
 
-    activeGames.set(gameId, game);
+        saveState(); // Save state after creation
 
-    if (hasComputer) {
-        console.log(`Starting game ${gameId} (variant: ${variant}, players: ${assignedPlayers.map(p => p.name).join(', ')})`);
-        game.startGame();
+        return { success: true, gameId, isComputerVsComputer: isAllComputers, message: 'Game started' };
+    } catch (err) {
+        console.error(`[CREATE_GAME ERROR] Failed to create game ${gameId}:`, err);
+        tPlayers.forEach(p => { if (p) p.setBusy(false); });
+        return { success: false, error: err.message || 'Failed to create game' };
     }
-
-    saveState(); // Save state after creation
-
-    return { success: true, gameId, isComputerVsComputer: isAllComputers, message: 'Game started' };
 }
 
 // ================= Persistence Logic =================
@@ -442,8 +442,8 @@ async function loadState() {
         tournament.allowVariants = restoredTournament.allowVariants;
         tournament.allowedVariants = restoredTournament.allowedVariants;
 
-        // Restore Offers
-        gameOffers = data.gameOffers || [];
+        // Restore Offers (filter out any corrupted offers that failed to start a game)
+        gameOffers = (data.gameOffers || []).filter(o => o && Array.isArray(o.acceptedBy) && o.acceptedBy.length < (o.requiredPlayers || 2));
         if (gameOffers.length > 0) {
             offerIdCounter = Math.max(...gameOffers.map(o => o.id)) + 1;
         }
@@ -452,21 +452,21 @@ async function loadState() {
         activeGames.clear();
         if (data.activeGames) {
             for (const gameData of data.activeGames) {
+                let game = null;
                 // Determine handleGameEnd (similar to createGame)
                 const handleGameEnd = (result) => {
                     console.log(`Game ${gameData.gameId} ended. Winner: ${result.winner}, Reason: ${result.reason}`);
-                    const p1End = tournament.getPlayerByName(gameData.player1);
-                    const p2End = tournament.getPlayerByName(gameData.player2);
+                    const playerNames = game && game.players ? game.players.map(p => p.name) : [gameData.player1, gameData.player2].filter(Boolean);
+                    const endedPlayers = playerNames.map(name => tournament.getPlayerByName(name));
                     try {
-                        if (p1End && p2End) {
-                            tournament.recordGameResult(game.players.map(p => p.name), result.winner, game.getDuration(), game.variant);
+                        if (endedPlayers.length > 0 && endedPlayers.every(p => p)) {
+                            tournament.recordGameResult(playerNames, result.winner, game ? game.getDuration() : 0, game ? game.variant : gameData.variant);
                         }
                     } catch (e) {
                         console.error(`Error recording game result for game ${gameData.gameId}:`, e);
                     } finally {
-                        if (p1End) p1End.setBusy(false);
-                        if (p2End) p2End.setBusy(false);
-                        if (game.cleanup) game.cleanup();
+                        endedPlayers.forEach(p => { if (p) p.setBusy(false); });
+                        if (game && game.cleanup) game.cleanup();
 
                         // Delay game deletion to give clients time to see the final game state
                         setTimeout(() => {
@@ -478,7 +478,7 @@ async function loadState() {
                     }
                 };
 
-                const game = ChessGame.fromJSON(gameData, handleGameEnd);
+                game = ChessGame.fromJSON(gameData, handleGameEnd);
                 game.getTournamentTimeRemaining = () => tournament.getRemainingTime();
 
                 // Set Computer Player Instances (done inside fromJSON partially, but verify here?)
@@ -546,10 +546,12 @@ function recordTournamentResults() {
 }
 
 // If tournament was running when we loaded state, restart the monitor intervals
+function startTournamentMonitorsIfRunning() {
 if (tournament.checkIsRunning()) {
     console.log('[STARTUP] Tournament is running, starting monitor intervals...');
 
     // Start tournament monitor
+    if (tournamentMonitorInterval) clearInterval(tournamentMonitorInterval);
     tournamentMonitorInterval = setInterval(() => {
         const isRunning = tournament.checkIsRunning();
         const remaining = tournament.getRemainingTime();
@@ -619,6 +621,7 @@ if (tournament.checkIsRunning()) {
     }, 1000);
 
     // Start auto-matchmaking
+    if (autoMatchmakingInterval) clearInterval(autoMatchmakingInterval);
     autoMatchmakingInterval = setInterval(() => {
         try {
             if (!tournament.checkIsRunning()) return;
@@ -633,10 +636,13 @@ if (tournament.checkIsRunning()) {
             for (const p of players) {
                 if (p.isBusy()) {
                     const activeGameId = p.getActiveGameId();
-                    if (!activeGameId || !activeGames.has(activeGameId)) {
+                    const activeGame = activeGameId ? activeGames.get(activeGameId) : null;
+                    if (!activeGame || activeGame.isGameOver) {
                         let gameFound = false;
                         for (const [id, game] of activeGames.entries()) {
-                            if (game.player1 === p.getName() || game.player2 === p.getName()) {
+                            if (game.isGameOver) continue;
+                            const inGame = game.players ? game.players.some(gp => gp.name === p.getName()) : (game.player1 === p.getName() || game.player2 === p.getName());
+                            if (inGame) {
                                 gameFound = true;
                                 break;
                             }
@@ -652,11 +658,12 @@ if (tournament.checkIsRunning()) {
             // Find idle computers
             const idleComputers = players.filter(p =>
                 p.isComputerPlayer() &&
+                !p.eliminated &&
                 !p.isBusy() &&
                 !gameOffers.some(o => o.acceptedBy && o.acceptedBy.includes(p.getName()))
             );
 
-            const candidates = players.filter(p => !p.isBusy());
+            const candidates = players.filter(p => !p.isBusy() && !p.eliminated);
 
             if (Math.random() < 0.2) {
                 console.log(`[Matchmaking] ${idleComputers.length} idle computers, ${gameOffers.length} active offers, ${candidates.length} available players`);
@@ -722,7 +729,7 @@ if (tournament.checkIsRunning()) {
 
                 const offerAge = now - offer.timestamp;
                 if (offerAge < HUMAN_PRIORITY_DELAY) {
-                    console.log(`[MATCHMAKING] Offer ${offer.id} from ${offer.player} waiting (${Math.round(offerAge / 1000)}s/${HUMAN_PRIORITY_DELAY / 1000}s)`);
+                    console.log(`[MATCHMAKING] Offer ${offer.id} from ${offer.creator || offer.player} waiting (${Math.round(offerAge / 1000)}s/${HUMAN_PRIORITY_DELAY / 1000}s)`);
                     continue;
                 }
 
@@ -741,7 +748,7 @@ if (tournament.checkIsRunning()) {
                     return true;
                 });
 
-                console.log(`[MATCHMAKING] Offer ${offer.id} from ${offer.player}: ${validBots.length} valid bots`);
+                console.log(`[MATCHMAKING] Offer ${offer.id} from ${offer.creator || offer.player}: ${validBots.length} valid bots`);
 
                 if (validBots.length > 0) {
                     validBots.sort(() => Math.random() - 0.5);
@@ -758,11 +765,11 @@ if (tournament.checkIsRunning()) {
                             offer.acceptedBy.push(bot.getName());
                             
                             if (offer.acceptedBy.length >= offer.requiredPlayers) {
-                                const result = createGame(offer.acceptedBy, offer.timeControl, offer.increment, offer.timeStages, offer.variant, offer.startPos, offer.cooldown);
+                                const result = createGame(offer.acceptedBy, offer.timeControl, offer.increment, offer.timeStages, offer.variant, offer.startPos, offer.cooldown, null, offer.secretOptions);
                                 if (!result.success) {
                                     console.error(`[MATCHMAKING ERROR] Failed: ${result.error}`);
                                     gameOffers = gameOffers.filter(o => o.id !== offer.id); // clear broken offer
-                                    continue;
+                                    break;
                                 }
                                 gameOffers = gameOffers.filter(o => o.id !== offer.id);
                                 gameOffers = gameOffers.filter(o => !o.acceptedBy.some(p => offer.acceptedBy.includes(p)));
@@ -776,6 +783,7 @@ if (tournament.checkIsRunning()) {
             console.error('[MATCHMAKING ERROR]', err);
         }
     }, 1000);
+}
 }
 
 // Save state on interval
@@ -1267,10 +1275,13 @@ app.post('/api/start', (req, res) => {
             for (const p of players) {
                 if (p.isBusy()) {
                     const activeGameId = p.getActiveGameId();
-                    if (!activeGameId || !activeGames.has(activeGameId)) {
+                    const activeGame = activeGameId ? activeGames.get(activeGameId) : null;
+                    if (!activeGame || activeGame.isGameOver) {
                         let gameFound = false;
                         for (const [id, game] of activeGames.entries()) {
-                            if (game.player1 === p.getName() || game.player2 === p.getName()) {
+                            if (game.isGameOver) continue;
+                            const inGame = game.players ? game.players.some(gp => gp.name === p.getName()) : (game.player1 === p.getName() || game.player2 === p.getName());
+                            if (inGame) {
                                 gameFound = true;
                                 break;
                             }
@@ -1287,11 +1298,12 @@ app.post('/api/start', (req, res) => {
             // Find idle computers who don't have an active offer
             const idleComputers = players.filter(p =>
                 p.isComputerPlayer() &&
+                !p.eliminated &&
                 !p.isBusy() &&
                 !gameOffers.some(o => o.acceptedBy && o.acceptedBy.includes(p.getName()))
             );
 
-            const candidates = players.filter(p => !p.isBusy());
+            const candidates = players.filter(p => !p.isBusy() && !p.eliminated);
 
             // Log matchmaking activity every 10 seconds (every 5th tick)
             if (Math.random() < 0.2) {
@@ -1409,7 +1421,7 @@ app.post('/api/start', (req, res) => {
                                 if (!result.success) {
                                     console.error(`[MATCHMAKING ERROR] Failed to create game: ${result.error}`);
                                     gameOffers = gameOffers.filter(o => o.id !== offer.id); // clear broken offer
-                                    continue; // Try next bot if this failed
+                                    break;
                                 }
 
                                 // Remove the accepted offer
@@ -1524,10 +1536,32 @@ app.post('/api/offers/create', (req, res) => {
     
     // Check if player is in any ACTIVE game (not just an offer)
     let inActiveGame = false;
-    for (const game of activeGames.values()) {
+    for (const [gId, game] of activeGames.entries()) {
         if (!game.isGameOver && game.players.some(p => p.name === player1)) {
-            inActiveGame = true;
-            break;
+            // If a human player navigated back to the lobby from a game against only computers
+            // and is explicitly posting a new offer, automatically conclude/abandon the old CPU game
+            // so they are never stuck unable to make offers.
+            const otherPlayersAreComputers = !player.isComputerPlayer() && game.players.every(gp => {
+                if (gp.name === player1) return true;
+                const tp = tournament.getPlayerByName(gp.name);
+                return tp && tp.isComputerPlayer();
+            });
+            if (otherPlayersAreComputers) {
+                console.log(`[OFFER_CREATE] Player ${player1} creating new offer while in bot game ${gId} — concluding old bot game.`);
+                const humanObj = game.players.find(gp => gp.name === player1);
+                if (humanObj && game.players.length === 2) {
+                    game.resign(humanObj.color);
+                } else {
+                    game.isGameOver = true;
+                    const botWinner = game.players.find(gp => gp.name !== player1);
+                    if (game.onGameOver) game.onGameOver({ winner: botWinner ? botWinner.name : null, reason: 'abandonment' });
+                    if (game.cleanup) game.cleanup();
+                }
+                player.setBusy(false);
+            } else {
+                inActiveGame = true;
+                break;
+            }
         }
     }
     
@@ -1538,12 +1572,16 @@ app.post('/api/offers/create', (req, res) => {
     // Check if player has pending offers
     const playerOffers = gameOffers.filter(o => o.acceptedBy.includes(player1));
     for (const o of playerOffers) {
-        // If they are in an offer that requires 2 players, they can't make new offers.
-        // If they are in an N-player offer (N>2) and it's less than 30 seconds old, they can't.
-        if (o.requiredPlayers <= 2) {
-            return res.status(400).json({ error: 'Player already has a pending 1v1 offer' });
+        // If they already have a 1v1 offer or are the sole player in an offer, replace/remove their old offer
+        // so they can always post a fresh offer without getting blocked.
+        if (o.requiredPlayers <= 2 || o.acceptedBy.length === 1) {
+            gameOffers = gameOffers.filter(existing => existing.id !== o.id);
         } else if (now - o.timestamp < 30000) {
-            return res.status(400).json({ error: 'Please wait 30 seconds before making another offer while in an N-player lobby' });
+            // Allow leaving the N-player lobby if they created it, otherwise remove them from acceptedBy
+            o.acceptedBy = o.acceptedBy.filter(name => name !== player1);
+            if (o.acceptedBy.length === 0) {
+                gameOffers = gameOffers.filter(existing => existing.id !== o.id);
+            }
         }
     }
 
@@ -1616,10 +1654,29 @@ app.post('/api/offers/accept', (req, res) => {
 
     const now = Date.now();
     let inActiveGame = false;
-    for (const game of activeGames.values()) {
+    for (const [gId, game] of activeGames.entries()) {
         if (!game.isGameOver && game.players.some(p => p.name === player2)) {
-            inActiveGame = true;
-            break;
+            const otherPlayersAreComputers = !acceptor.isComputerPlayer() && game.players.every(gp => {
+                if (gp.name === player2) return true;
+                const tp = tournament.getPlayerByName(gp.name);
+                return tp && tp.isComputerPlayer();
+            });
+            if (otherPlayersAreComputers) {
+                console.log(`[OFFER_ACCEPT] Player ${player2} accepting new offer while in bot game ${gId} — concluding old bot game.`);
+                const humanObj = game.players.find(gp => gp.name === player2);
+                if (humanObj && game.players.length === 2) {
+                    game.resign(humanObj.color);
+                } else {
+                    game.isGameOver = true;
+                    const botWinner = game.players.find(gp => gp.name !== player2);
+                    if (game.onGameOver) game.onGameOver({ winner: botWinner ? botWinner.name : null, reason: 'abandonment' });
+                    if (game.cleanup) game.cleanup();
+                }
+                acceptor.setBusy(false);
+            } else {
+                inActiveGame = true;
+                break;
+            }
         }
     }
     if (inActiveGame) {
@@ -1698,7 +1755,7 @@ app.post('/api/game/:gameId/action', (req, res) => {
     if (handled) {
         game.lastMoveTime = Date.now(); // Reset timeout
         // Save state immediately
-        saveGameState(game);
+        saveState();
         return res.json({ success: true });
     } else {
         return res.status(400).json({ error: 'Action not handled by any variant' });
@@ -1917,6 +1974,7 @@ app.get('/api/games', (req, res) => {
             gameId: state.gameId,
             player1: state.player1,
             player2: state.player2,
+            players: state.players,
             isGameOver: state.isGameOver,
             winner: state.winner,
             currentPlayer: state.currentPlayer,
@@ -1969,6 +2027,7 @@ async function startServer() {
     if (typeof connectDB === 'function') await connectDB();
     if (typeof loadUsers === 'function') await loadUsers();
     if (typeof loadState === 'function') await loadState();
+    startTournamentMonitorsIfRunning();
 
     app.listen(PORT, '0.0.0.0', () => {
     console.log(`\n╔══════════════════════════════════════════════════════════════╗`);
