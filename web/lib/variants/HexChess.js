@@ -6,10 +6,8 @@ class HexChess extends BaseVariant {
         // Stub for now
     }
     setupBoard() {
-        const is3Player = this.game.variant === '3player_hex';
+        const is3Player = String(this.game.variant || '').includes('3player_hex');
         this.game.board.setupHexBoard(is3Player);
-        if (is3Player) {
-        }
     }
 }
 module.exports = HexChess;

@@ -23,13 +23,15 @@ class Piece {
             'rook': this.isWhite ? 'R' : 'r',
             'bishop': this.isWhite ? 'B' : 'b',
             'knight': this.isWhite ? 'N' : 'n',
-            'pawn': this.isWhite ? 'P' : 'p'
+            'pawn': this.isWhite ? 'P' : 'p',
+            'queen_elizabeth': this.isWhite ? 'P' : 'p'
         };
+        const sym = symbols[this.type] || (this.isWhite ? 'P' : 'p');
         // For non-standard colors, just use lower case
         if (!this.isWhite && this.color !== 'black') {
-            return symbols[this.type].toLowerCase();
+            return sym.toLowerCase();
         }
-        return symbols[this.type];
+        return sym;
     }
 
     getUnicode() {
@@ -39,9 +41,10 @@ class Piece {
             'rook': this.isWhite ? '♖' : '♜',
             'bishop': this.isWhite ? '♗' : '♝',
             'knight': this.isWhite ? '♘' : '♞',
-            'pawn': this.isWhite ? '♙' : '♟'
+            'pawn': this.isWhite ? '♙' : '♟',
+            'queen_elizabeth': this.isWhite ? '♙' : '♟'
         };
-        return symbols[this.type];
+        return symbols[this.type] || (this.isWhite ? '♙' : '♟');
     }
 
     isPathClear(board, startX, startY, endX, endY) {
@@ -98,8 +101,11 @@ class Piece {
     }
 
     isValidMove(board, startX, startY, endX, endY) {
-        // Check if destination has same color piece (ally)
+        if (endX < 0 || endX >= board.width || endY < 0 || endY >= board.height) return false;
+        if (startX === endX && startY === endY) return false;
+        // Check if destination has same color piece (ally) or is invalid
         const targetPiece = board.getPiece(endX, endY);
+        if (targetPiece === 'invalid') return false;
         if (targetPiece && this.isAlly(targetPiece)) {
             return false;
         }
@@ -137,16 +143,32 @@ class Piece {
 
             case 'pawn':
             case 'queen_elizabeth':
+                if (this.color === 'yellow' || this.color === 'green') {
+                    // Horizontal movers on 4-player cross board:
+                    // Yellow is on left (x=0,1), moves right (+1); Green is on right (x=12,13), moves left (-1)
+                    const hDir = this.color === 'yellow' ? 1 : -1;
+                    const startFileForDouble = this.color === 'yellow' ? 1 : board.width - 2;
+                    if (startY === endY && endX === startX + hDir && !targetPiece) {
+                        return true;
+                    }
+                    if (startY === endY && endX === startX + 2 * hDir && !targetPiece) {
+                        if (startX === startFileForDouble) {
+                            return (board.getPiece(startX + hDir, startY) === null);
+                        }
+                    }
+                    if (Math.abs(startY - endY) === 1 && endX === startX + hDir && targetPiece) {
+                        return true;
+                    }
+                    return false;
+                }
+
                 let direction = this.isWhite ? -1 : 1;
-                let startRankForDouble = this.isWhite ? 6 : 1;
+                let startRankForDouble = board.height < 6 ? -1 : (this.isWhite ? board.height - 2 : 1);
                 
-                // Override for 4-player cross board pawns based on color
-                if (this.color === 'red') { direction = -1; startRankForDouble = board.height - 2; }
-                if (this.color === 'blue') { direction = 1; startRankForDouble = 1; }
-                if (this.color === 'yellow') { /* horizontal left to right */ }
-                if (this.color === 'green') { /* horizontal right to left */ }
-                // FIXME: horizontal pawn moves for yellow/green need fully decoupled logic.
-                // For now, assuming white/black/red/blue are standard vertical movers or it's a 2/3 player hex.
+                // Override for 4-player cross board pawns based on color:
+                // Red is at top (y=0,1) moving down (+1); Blue is at bottom (y=12,13) moving up (-1)
+                if (this.color === 'red') { direction = 1; startRankForDouble = 1; }
+                if (this.color === 'blue') { direction = -1; startRankForDouble = board.height - 2; }
 
                 // Forward move
                 if (startX === endX && endY === startY + direction && !targetPiece) {

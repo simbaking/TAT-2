@@ -2,7 +2,7 @@ const BaseVariant = require('./BaseVariant');
 
 class KingOfTheHill extends BaseVariant {
     setupBoard() {
-        this.game.board.setupBoard();
+        // Board layout is initialized by the active layout strategy (Standard, Chess960, 6x6, etc.)
     }
 
     checkVictoryCondition(colorWhoMoved) {

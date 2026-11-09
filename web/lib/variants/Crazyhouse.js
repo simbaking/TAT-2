@@ -2,12 +2,14 @@ const BaseVariant = require('./BaseVariant');
 
 class Crazyhouse extends BaseVariant {
     setupBoard() {
-        this.game.board.setupBoard();
+        // Board layout is initialized by the active layout strategy (Standard, Chess960, etc.)
     }
 
     onPieceCaptured(piece, capturedByColor) {
         const reserveType = piece.wasPromoted ? 'pawn' : piece.type;
-        this.game.reserves[capturedByColor].push(reserveType);
+        if (this.game.reserves[capturedByColor]) {
+            this.game.reserves[capturedByColor].push(reserveType);
+        }
     }
 
     supportsDrops() {
@@ -19,7 +21,7 @@ class Crazyhouse extends BaseVariant {
             return { success: false, message: 'Game is over' };
         }
 
-        const playerObj = this.game.players.find(p => p.name === playerName);
+        const playerObj = this.game.players.find(p => p.name && p.name.toLowerCase() === (playerName || '').toLowerCase());
         if (!playerObj) {
             return { success: false, message: 'Unknown player' };
         }

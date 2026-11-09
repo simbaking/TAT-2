@@ -579,11 +579,20 @@ async function updateActiveGames() {
         // Auto-open game tab for human players when their game starts
         if (myPlayerName) {
             for (const game of data.games) {
-                const isMyGame = (game.players && game.players.some(p => p.name.toLowerCase() === myPlayerName.toLowerCase())) ||
-                    (game.player1 && game.player1.toLowerCase() === myPlayerName.toLowerCase()) ||
-                    (game.player2 && game.player2.toLowerCase() === myPlayerName.toLowerCase());
+                const myLower = myPlayerName.toLowerCase();
+                let isMyHumanGame = false;
+                if (game.players && game.players.length > 0) {
+                    isMyHumanGame = game.players.some(p =>
+                        p.name && p.name.toLowerCase() === myLower &&
+                        (!game.playerTypes || game.playerTypes[p.color] !== 'computer')
+                    );
+                } else {
+                    isMyHumanGame =
+                        (game.player1 && game.player1.toLowerCase() === myLower && game.playerTypes?.white !== 'computer') ||
+                        (game.player2 && game.player2.toLowerCase() === myLower && game.playerTypes?.black !== 'computer');
+                }
 
-                if (isMyGame && !game.isGameOver && !openedGames.has(game.gameId)) {
+                if (isMyHumanGame && !game.isGameOver && !openedGames.has(game.gameId)) {
                     // New game involving this player - open it in a new tab
                     console.log(`Auto-opening game ${game.gameId} for player ${myPlayerName}`);
                     openedGames.add(game.gameId);
@@ -600,36 +609,68 @@ async function updateActiveGames() {
                 const statusIcon = game.isGameOver ? '✓' : '⏱️';
                 const statusText = game.isGameOver
                     ? (game.winner ? `Winner: ${formatPlayerName(game.winner)}` : 'Draw')
-                    : `${formatPlayerName(game.currentPlayer)}'s turn`;
+                    : `${formatPlayerName(game.currentPlayer || 'Setup')}'s turn`;
 
                 const timeControlText = game.timeControl
                     ? `(${game.timeControl}m${game.increment ? '+' + game.increment + 's' : ''})`
                     : '';
 
+                // Determine if logged-in player is an active human participant in this game
+                const myLower = (myPlayerName || '').toLowerCase();
+                let isMyHumanGame = false;
+                if (myLower) {
+                    if (game.players && game.players.length > 0) {
+                        isMyHumanGame = game.players.some(p =>
+                            p.name && p.name.toLowerCase() === myLower &&
+                            (!game.playerTypes || game.playerTypes[p.color] !== 'computer')
+                        );
+                    } else {
+                        isMyHumanGame =
+                            (game.player1 && game.player1.toLowerCase() === myLower && game.playerTypes?.white !== 'computer') ||
+                            (game.player2 && game.player2.toLowerCase() === myLower && game.playerTypes?.black !== 'computer');
+                    }
+                }
 
-                // Format player names
-                const p1Display = formatPlayerName(game.player1) + (game.player1Elo ? ` (${Math.round(game.player1Elo)})` : '');
-                const p2Display = formatPlayerName(game.player2) + (game.player2Elo ? ` (${Math.round(game.player2Elo)})` : '');
-
-                // Highlight current player
-                const p1Class = game.currentPlayer === game.player1 && !game.isGameOver ? 'style="font-weight: bold; color: var(--primary);"' : '';
-                const p2Class = game.currentPlayer === game.player2 && !game.isGameOver ? 'style="font-weight: bold; color: var(--primary);"' : '';
+                // Format player names (supports 2, 3, and 4 player games)
+                let playersDisplayHtml = '';
+                if (game.players && game.players.length > 2) {
+                    playersDisplayHtml = game.players.map(p => {
+                        const eloVal = game.playerElos && game.playerElos[p.name] ? ` (${Math.round(game.playerElos[p.name])})` : '';
+                        const isTurn = game.currentPlayer === p.name && !game.isGameOver;
+                        const styleAttr = isTurn ? 'style="font-weight: bold; color: var(--primary);"' : '';
+                        return `<span ${styleAttr}>${formatPlayerName(p.name)}${eloVal}</span>`;
+                    }).join(' vs ');
+                } else {
+                    const p1Display = formatPlayerName(game.player1) + (game.player1Elo ? ` (${Math.round(game.player1Elo)})` : '');
+                    const p2Display = formatPlayerName(game.player2) + (game.player2Elo ? ` (${Math.round(game.player2Elo)})` : '');
+                    const p1Class = game.currentPlayer === game.player1 && !game.isGameOver ? 'style="font-weight: bold; color: var(--primary);"' : '';
+                    const p2Class = game.currentPlayer === game.player2 && !game.isGameOver ? 'style="font-weight: bold; color: var(--primary);"' : '';
+                    playersDisplayHtml = `<span ${p1Class}>${p1Display}</span> vs <span ${p2Class}>${p2Display}</span>`;
+                }
 
                 // Variant badge for active games
                 const variantBadge = getVariantBadge(game.variant);
 
+                const targetUrl = isMyHumanGame && !game.isGameOver
+                    ? `game.html?gameId=${game.gameId}&player=${encodeURIComponent(myPlayerName)}`
+                    : `game.html?gameId=${game.gameId}&spectate=1`;
+                const actionLabel = isMyHumanGame && !game.isGameOver ? '▶️ Play' : '👁️ Watch';
+                const moveCountBadge = typeof game.moveCount === 'number' ? `<small style="color: var(--text-muted); margin-left: 0.4rem;">• ${game.moveCount} ply</small>` : '';
+
                 return `
                     <div class="player-item" style="flex-direction: column; align-items: flex-start; gap: 0.5rem;">
-                        <div style="display: flex; justify-content: space-between; width: 100%; align-items: center;">
+                        <div style="display: flex; justify-content: space-between; width: 100%; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
                             <span>
-                                ${statusIcon} <span ${p1Class}>${p1Display}</span> vs <span ${p2Class}>${p2Display}</span> 
+                                ${statusIcon} ${playersDisplayHtml}
                                 <small style="color: var(--text-muted); margin-left: 0.5rem;">${timeControlText}</small>
                                 ${variantBadge}
+                                ${moveCountBadge}
                             </span>
-                            <span class="score">
-                                <a href="#" onclick="openGameWindow('game.html?gameId=${game.gameId}', '${game.gameId}'); return false;" style="color: var(--accent); text-decoration: none; cursor: pointer;">
-                                    ${statusText} →
-                                </a>
+                            <span class="score" style="display: flex; align-items: center; gap: 0.6rem;">
+                                <small style="color: var(--text-muted);">${statusText}</small>
+                                <button type="button" class="btn ${isMyHumanGame && !game.isGameOver ? 'btn-primary' : 'btn-secondary'}" style="padding: 4px 10px; font-size: 0.85rem;" onclick="openGameWindow('${targetUrl}', '${game.gameId}'); return false;">
+                                    ${actionLabel}
+                                </button>
                             </span>
                         </div>
                         <div style="font-size: 0.9rem; color: var(--text-muted); width: 100%; display: flex; justify-content: space-between;">

@@ -14,10 +14,12 @@ const { Worker } = require('worker_threads');
 const path = require('path');
 
 class ComputerPlayer {
-    constructor(level = 10) {
+    constructor(level = 10, initialVariant = 'standard') {
         this.level = level;
         this.worker = null;
         this.isReady = false;
+        this.uciReceived = false;
+        this.uciRetryInterval = null;
         this.lastEvaluation = 0;
         this.lastWdl = { w: 0, d: 0, l: 0 };
         this.pendingCallback = null;
@@ -29,15 +31,51 @@ class ComputerPlayer {
         this.simpleEngine = null;
         this.chess960Mode = false;  // Chess960 (Freestyle) mode flag
 
-        // Use SimpleEngine for level -1 and -0.5
+        const reqWorker = ComputerPlayer.getRequiredWorker(initialVariant);
+
+        // Use SimpleEngine for level -1 and -0.5, or skip spawning worker for custom geometries
         if (level === -1 || level === -0.5) {
             const SimpleEngine = require('./SimpleEngine');
             this.simpleEngine = new SimpleEngine();
             this.isReady = true;
+        } else if (reqWorker === 'none') {
+            this.currentWorkerVariant = 'none';
+            this.isReady = true;
         } else {
-            // Use Stockfish for levels 0-20
-            this.currentWorkerVariant = 'standard';
-            this.init('standard');
+            // Use Stockfish / Fairy-Stockfish directly for the requested variant
+            this.currentWorkerVariant = reqWorker;
+            this.init(reqWorker);
+        }
+    }
+
+    static getRequiredWorker(variant = 'standard') {
+        const vStr = String(variant || 'standard').toLowerCase();
+        if (
+            vStr.includes('4player') ||
+            vStr.includes('6x6') ||
+            vStr.includes('4x4') ||
+            vStr.includes('hex') ||
+            vStr.includes('secret') ||
+            vStr.includes('fogofwar')
+        ) {
+            return 'none';
+        }
+        if (
+            vStr.includes('crazyhouse') ||
+            vStr.includes('atomic') ||
+            vStr.includes('kingofthehill')
+        ) {
+            return 'crazyhouse';
+        }
+        return 'standard';
+    }
+
+    prepareForVariant(variant = 'standard') {
+        if (this.level === -1 || this.level === -0.5) return;
+        const reqWorker = ComputerPlayer.getRequiredWorker(variant);
+        if (reqWorker === 'none') return; // Keep existing warm worker untouched if any
+        if (!this.worker || this.currentWorkerVariant !== reqWorker) {
+            this.init(reqWorker);
         }
     }
 
@@ -60,6 +98,11 @@ class ComputerPlayer {
 
     init(workerVariant = 'standard') {
         this.currentWorkerVariant = workerVariant;
+        this.isReady = false;
+        this.uciReceived = false;
+        if (this.uciRetryInterval) { clearInterval(this.uciRetryInterval); this.uciRetryInterval = null; }
+        this.currentUciVariant = 'chess';
+        this.currentChess960 = false;
         console.log(`[COMPUTER] Initializing Stockfish level ${this.level} (worker: ${workerVariant})`);
 
         if (this.worker) {
@@ -124,6 +167,7 @@ class ComputerPlayer {
     terminateWorker() {
         this.isTerminating = true;
         if (this.heartbeatInterval) clearInterval(this.heartbeatInterval);
+        if (this.uciRetryInterval) { clearInterval(this.uciRetryInterval); this.uciRetryInterval = null; }
         if (this.safetyTimeout) { clearTimeout(this.safetyTimeout); this.safetyTimeout = null; }
         if (this.ponderStopTimeout) { clearTimeout(this.ponderStopTimeout); this.ponderStopTimeout = null; }
 
@@ -155,22 +199,18 @@ class ComputerPlayer {
         if (!msg) return;
 
         if (msg.type === 'ready') {
-            console.log('[COMPUTER] Stockfish ready');
-            // Configure Stockfish
+            console.log(`[COMPUTER] Worker thread ready (${this.currentWorkerVariant}), starting UCI handshake...`);
+            this.uciReceived = false;
             this.sendCommand('uci');
-            this.sendCommand('setoption name UCI_ShowWDL value true');
-            this.sendCommand('setoption name Hash value 16');
-            this.sendCommand('setoption name Threads value 1');
-            this.sendCommand(`setoption name UCI_Chess960 value ${this.chess960Mode ? 'true' : 'false'}`);
-            setTimeout(() => {
-                this.setSkillLevel(this.level);
-                this.isReady = true;
-                if (this.pendingRequest && !this.pendingCallback) {
-                    const req = this.pendingRequest;
-                    this.pendingRequest = null;
-                    this.getBestMove(req.fen, req.callback, req.remainingTimeMs, req.variant);
+            if (this.uciRetryInterval) clearInterval(this.uciRetryInterval);
+            this.uciRetryInterval = setInterval(() => {
+                if (!this.uciReceived && !this.isTerminating && this.worker) {
+                    this.sendCommand('uci');
+                } else {
+                    clearInterval(this.uciRetryInterval);
+                    this.uciRetryInterval = null;
                 }
-            }, 200);
+            }, 400);
         } else if (msg.type === 'heartbeat') {
             this.lastHeartbeat = Date.now();
         } else if (msg.type === 'stockfish') {
@@ -180,6 +220,38 @@ class ComputerPlayer {
 
     handleStockfishOutput(text) {
         if (!text || typeof text !== 'string') return;
+        const trimmed = text.trim();
+
+        if (trimmed === 'uciok') {
+            if (this.uciRetryInterval) {
+                clearInterval(this.uciRetryInterval);
+                this.uciRetryInterval = null;
+            }
+            if (this.uciReceived) return;
+            this.uciReceived = true;
+            if (this.currentWorkerVariant === 'crazyhouse') {
+                this.sendCommand('setoption name UCI_ShowWDL value true');
+                this.sendCommand('setoption name Hash value 16');
+                this.sendCommand('setoption name Threads value 1');
+            }
+            // Note: 2019 single-threaded stockfish.js already defaults to Hash=16, Threads=1, UCI_Variant=chess, UCI_Chess960=false
+            this.setSkillLevel(this.level);
+            this.sendCommand('isready');
+            return;
+        }
+
+        if (trimmed === 'readyok') {
+            if (!this.isReady) {
+                this.isReady = true;
+                console.log(`[COMPUTER] Stockfish ready (worker: ${this.currentWorkerVariant}, level: ${this.level})`);
+                if (this.pendingRequest && !this.pendingCallback) {
+                    const req = this.pendingRequest;
+                    this.pendingRequest = null;
+                    this.getBestMove(req.fen, req.callback, req.remainingTimeMs, req.variant);
+                }
+            }
+            return;
+        }
 
         // Parse evaluation
         if (text.startsWith('info') && text.includes('score cp')) {
@@ -557,7 +629,7 @@ class ComputerPlayer {
     }
 
     setSkillLevel(level) {
-        const skill = Math.max(0, Math.min(20, level));
+        const skill = Math.max(0, Math.min(20, Math.floor(level)));
         this.sendCommand(`setoption name Skill Level value ${skill}`);
     }
 
@@ -566,10 +638,13 @@ class ComputerPlayer {
      * Must be called before sending position commands
      */
     setChess960Mode(enabled) {
-        this.chess960Mode = enabled;
-        const value = enabled ? 'true' : 'false';
-        console.log(`[COMPUTER] Setting UCI_Chess960 to ${value}`);
-        this.sendCommand(`setoption name UCI_Chess960 value ${value}`);
+        this.chess960Mode = !!enabled;
+        if (this.isReady) {
+            const value = this.chess960Mode ? 'true' : 'false';
+            console.log(`[COMPUTER] Setting UCI_Chess960 to ${value}`);
+            this.sendCommand(`setoption name UCI_Chess960 value ${value}`);
+            this.currentChess960 = this.chess960Mode;
+        }
     }
 
     /**
@@ -610,11 +685,10 @@ class ComputerPlayer {
         // Switch worker dynamically if needed
         const uciVariant = this.getUciVariant(variant);
         const requiredWorker = ['chess', 'chess960'].includes(uciVariant) ? 'standard' : 'crazyhouse';
-        if (this.level > 0 && (!this.worker || this.currentWorkerVariant !== requiredWorker)) {
+        if (this.level >= 0 && (!this.worker || this.currentWorkerVariant !== requiredWorker)) {
             if (this.worker && this.currentWorkerVariant !== requiredWorker) {
                 console.log(`[COMPUTER] Switching worker from ${this.currentWorkerVariant} to ${requiredWorker}`);
             }
-            this.currentUciVariant = null;
             this.init(requiredWorker);
         }
 
@@ -648,9 +722,9 @@ class ComputerPlayer {
         // Use SimpleEngine only for level -1 and -0.5
         if (this.simpleEngine && (this.level === -1 || this.level === -0.5)) {
             if (this.level === -1) {
-                // Level -1: keep original proportional delay + 1 extra second
-                const divisor = (variant === 'kungfu') ? 1000 : 250;
-                const thinkDelay = Math.max(100, Math.floor(remainingTimeMs / divisor) * 2) + 1000;
+                // Level -1: proportional delay + 1s bonus, capped at 3s so long clocks stay responsive
+                const divisor = String(variant).includes('kungfu') ? 1000 : 250;
+                const thinkDelay = Math.min(3000, Math.max(100, Math.floor(remainingTimeMs / divisor) * 2) + 1000);
 
                 console.log(`[COMPUTER] Level -1 (random), thinking for ${thinkDelay}ms (base + 1s bonus)`);
 
@@ -662,7 +736,7 @@ class ComputerPlayer {
                 const calcStart = Date.now();
                 this.simpleEngine.getMinimaxMove(fen, (result) => {
                     const calcTime = Date.now() - calcStart;
-                    const MAX_WAIT = 5000; // Cap at 5s to prevent freeze if calc takes too long
+                    const MAX_WAIT = 2500; // Cap at 2.5s to prevent sluggish moves
                     const waitTime = Math.min(calcTime * 50, MAX_WAIT);
 
                     console.log(`[COMPUTER] Level -0.5 (minimax), calc took ${calcTime}ms, waiting ${waitTime}ms (50x, capped at ${MAX_WAIT}ms)`);
@@ -677,8 +751,7 @@ class ComputerPlayer {
 
         // Stockfish for level 0+
         if (!this.worker) {
-            const isFairy = ['crazyhouse', 'kingofthehill', 'atomic'].includes(variant);
-            this.currentWorkerVariant = isFairy ? 'crazyhouse' : 'standard';
+            this.currentWorkerVariant = requiredWorker;
             this.init(this.currentWorkerVariant);
         }
 
@@ -766,8 +839,15 @@ class ComputerPlayer {
         this.pvLastUpdate = Date.now();
         this.moveTimeAccumulator = new Map();  // Reset cumulative tracking for new search
 
+        // Ensure UCI_Chess960 matches the current game variant before setting position
+        const variantParts = String(variant || 'standard').split(',').map(v => v.trim());
+        const wantChess960 = variantParts.includes('freestyle') || variantParts.includes('chess960') || !!this.chess960Mode;
+        if (this.currentChess960 !== wantChess960) {
+            this.sendCommand(`setoption name UCI_Chess960 value ${wantChess960 ? 'true' : 'false'}`);
+            this.currentChess960 = wantChess960;
+        }
+
         // Set UCI_Variant for multi-variant stockfish (atomic, horde, etc.)
-        // Must be set BEFORE sending the position
         // Must be set BEFORE sending the position
         if (this.currentUciVariant !== uciVariant) {
             if (uciVariant !== 'chess') {
@@ -851,6 +931,7 @@ class ComputerPlayer {
             this.sendCommand('stop');
         }
         this.clearPonderState();
+        this.chess960Mode = false;
         this.pendingCallback = null;
         this.pendingRequest = null;
         this.moveHistory = [];

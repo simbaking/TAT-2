@@ -1,7 +1,10 @@
 // Get game ID from URL
 const urlParams = new URLSearchParams(window.location.search);
 const gameId = urlParams.get('gameId') || urlParams.get('id');
-const currentPlayerName = urlParams.get('player') || localStorage.getItem('chess_tournament_player_name') || "Spectator";
+const forceSpectate = urlParams.get('spectate') === '1';
+const currentPlayerName = forceSpectate
+    ? "Spectator"
+    : (urlParams.get('player') || localStorage.getItem('chess_tournament_player_name') || "Spectator");
 
 if (!gameId) {
     console.error('Missing gameId, redirecting to index');
@@ -40,6 +43,125 @@ let selectedDropPiece = null;
 let previousBoardState = null; // For diffing - only update changed squares
 let boardInitialized = false; // Track if board DOM has been built
 let gameEnded = false; // Track if game over is being handled
+let stagedSecrets = []; // Local Secret Chess pawn assignments before confirming
+
+// Determine the active human viewer's color, or null if spectating
+function getMyPlayerColor() {
+    if (forceSpectate || !gameState) return null;
+    if (gameState.isSpectator === true) return null;
+    if (gameState.viewerColor) return gameState.viewerColor;
+    if (!currentPlayerName || currentPlayerName === 'Spectator') return null;
+
+    const myLower = currentPlayerName.toLowerCase();
+    if (Array.isArray(gameState.players) && gameState.players.length > 0) {
+        const match = gameState.players.find(p =>
+            p.name && p.name.toLowerCase() === myLower &&
+            (!gameState.playerTypes || gameState.playerTypes[p.color] !== 'computer')
+        );
+        return match ? match.color : null;
+    }
+    if (gameState.player1 && gameState.player1.toLowerCase() === myLower && gameState.whitePlayerType !== 'computer') {
+        return 'white';
+    }
+    if (gameState.player2 && gameState.player2.toLowerCase() === myLower && gameState.blackPlayerType !== 'computer') {
+        return 'black';
+    }
+    return null;
+}
+
+window.isSpectatorMode = function () {
+    return !getMyPlayerColor();
+};
+
+function isMyPiece(piece) {
+    const myColor = getMyPlayerColor();
+    if (!myColor || !piece || piece === 'invalid') return false;
+    const pColor = piece.color || (piece.isWhite ? 'white' : 'black');
+    return pColor === myColor;
+}
+
+window.canInteractWithPiece = function (piece) {
+    if (!gameState || gameState.isGameOver || window.isSpectatorMode()) return false;
+    if (typeof isViewingHistory === 'function' && isViewingHistory()) return false;
+    if (gameState.secretSetupPhase) {
+        return !gameState.setupComplete && isMyPiece(piece) && piece.type === 'pawn';
+    }
+    return isMyPiece(piece);
+};
+
+window.getStagedSecretAt = function (x, y) {
+    if (!gameState || !gameState.secretSetupPhase || gameState.setupComplete) return null;
+    return stagedSecrets.find(s => s.x === x && s.y === y) || null;
+};
+
+function shouldPromptPromotion(piece, endX, endY) {
+    if (!piece || piece === 'invalid' || piece.type !== 'pawn' || !gameState || !gameState.board) return false;
+    const variantStr = String(gameState.variant || '');
+    if (variantStr.includes('hex')) return false; // Hex auto-promotes server-side or on custom border
+    const boardWidth = gameState.board.length || 8;
+    const boardHeight = (gameState.board[0] && gameState.board[0].length) || 8;
+    const color = piece.color || (piece.isWhite ? 'white' : 'black');
+    if (color === 'white' || color === 'blue') return endY === 0;
+    if (color === 'black' || color === 'red') return endY === boardHeight - 1;
+    if (color === 'yellow') return endX === boardWidth - 1;
+    if (color === 'green') return endX === 0;
+    return false;
+}
+
+async function submitSecretSetup(autoAssign = false) {
+    if (!gameState || window.isSpectatorMode()) return;
+    let secretsPayload = stagedSecrets.slice();
+
+    if (autoAssign) {
+        secretsPayload = [];
+        const opts = gameState.secretOptions || { queens: 1, kings: 1, elizabeths: 0 };
+        const myPawns = [];
+        const cols = gameState.board.length || 8;
+        const rows = (gameState.board[0] && gameState.board[0].length) || 8;
+        for (let x = 0; x < cols; x++) {
+            for (let y = 0; y < rows; y++) {
+                const p = gameState.board[x] && gameState.board[x][y];
+                if (p && p !== 'invalid' && isMyPiece(p) && p.type === 'pawn') {
+                    myPawns.push({ x, y });
+                }
+            }
+        }
+        // Shuffle pawns
+        for (let i = myPawns.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [myPawns[i], myPawns[j]] = [myPawns[j], myPawns[i]];
+        }
+        const roles = [];
+        for (let i = 0; i < (opts.queens || 0); i++) roles.push('queen');
+        for (let i = 0; i < (opts.kings || 0); i++) roles.push('king');
+        for (let i = 0; i < (opts.elizabeths || 0); i++) roles.push('queen_elizabeth');
+        for (let i = 0; i < Math.min(roles.length, myPawns.length); i++) {
+            secretsPayload.push({ x: myPawns[i].x, y: myPawns[i].y, type: roles[i] });
+        }
+        stagedSecrets = secretsPayload;
+    }
+
+    try {
+        const res = await fetch(`/api/game/${gameId}/action`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                player: currentPlayerName,
+                action: { type: 'secret_setup', secrets: secretsPayload }
+            })
+        });
+        const data = await res.json();
+        if (data.success) {
+            stagedSecrets = [];
+            showMessage('Secret pieces locked in!', 'success');
+            await updateGameState();
+        } else {
+            showMessage(data.message || 'Secret setup failed', 'error');
+        }
+    } catch (err) {
+        showMessage('Error sending secret setup', 'error');
+    }
+}
 
 // History navigation state
 let historyViewIndex = -1; // -1 means viewing current position, 0+ means viewing move at that index
@@ -111,7 +233,8 @@ async function updateGameState() {
     if (isFetchingState) return;
     isFetchingState = true;
     try {
-        const response = await fetch(`/api/game/${gameId}?player=${encodeURIComponent(playerName)}`);
+        const spectateParam = forceSpectate ? '&spectate=1' : '';
+        const response = await fetch(`/api/game/${gameId}?player=${encodeURIComponent(currentPlayerName)}${spectateParam}`);
         if (!response.ok) {
             console.error('[GAME] Failed to fetch game state:', response.status);
             // Game was likely terminated server-side (tournament ended)
@@ -155,10 +278,8 @@ async function updateGameState() {
 
         // Auto-flip board if playing as Black
         if (!hasAutoFlipped && gameState) {
-            const isPlayer1 = currentPlayerName.toLowerCase() === gameState.player1.toLowerCase();
-            const isPlayer2 = currentPlayerName.toLowerCase() === gameState.player2.toLowerCase();
-
-            if (isPlayer2) {
+            const myColor = getMyPlayerColor();
+            if (myColor === 'black') {
                 isFlipped = true;
                 updateBoardOrientation();
             }
@@ -166,7 +287,7 @@ async function updateGameState() {
         }
 
         // Adjust polling for Kung Fu Chess
-        if (gameState.variant === 'kungfu' && (!window.fastPollingEnabled)) {
+        if (String(gameState.variant || '').includes('kungfu') && (!window.fastPollingEnabled)) {
             console.log('Kung Fu Chess detected: Switching to fast polling (100ms)');
             clearInterval(updateInterval);
             updateInterval = setInterval(updateGameState, 100);
@@ -175,7 +296,7 @@ async function updateGameState() {
 
         // Only restart the client-side timer when the active side changes.
         // Restarting every poll causes a stutter/flicker in the timer display.
-        const newActiveSide = gameState.isWhiteTurn ? 'white' : 'black';
+        const newActiveSide = gameState.currentColor || (gameState.isWhiteTurn ? 'white' : 'black');
         if (newActiveSide !== window._lastActiveSide || !timerInterval) {
             window._lastActiveSide = newActiveSide;
             startClientTimer();
@@ -196,12 +317,125 @@ async function updateGameState() {
 
 // Render the game
 function renderGame() {
-    // Update player names
-    const p1You = (currentPlayerName && gameState.player1 && gameState.player1.toLowerCase() === currentPlayerName.toLowerCase()) ? ' (You)' : '';
-    const p2You = (currentPlayerName && gameState.player2 && gameState.player2.toLowerCase() === currentPlayerName.toLowerCase()) ? ' (You)' : '';
+    const spectator = window.isSpectatorMode();
+    const myColor = getMyPlayerColor();
 
-    whitePlayerName.textContent = gameState.player1 + (gameState.player1Elo ? ` (${Math.round(gameState.player1Elo)})` : '') + p1You;
-    blackPlayerName.textContent = gameState.player2 + (gameState.player2Elo ? ` (${Math.round(gameState.player2Elo)})` : '') + p2You;
+    // Spectator UI banner & action button lockdown
+    const spectatorBanner = document.getElementById('spectator-banner');
+    if (spectatorBanner) {
+        spectatorBanner.style.display = spectator ? 'block' : 'none';
+    }
+    if (resignBtn) resignBtn.style.display = (spectator || gameState.isGameOver) ? 'none' : '';
+    if (drawBtn) drawBtn.style.display = (spectator || gameState.isGameOver) ? 'none' : '';
+    const mDraw = document.getElementById('mobile-draw-btn');
+    const mResign = document.getElementById('mobile-resign-btn');
+    if (mDraw) mDraw.style.display = (spectator || gameState.isGameOver) ? 'none' : '';
+    if (mResign) mResign.style.display = (spectator || gameState.isGameOver) ? 'none' : '';
+
+    // Secret Chess Setup Card UI
+    const secretCard = document.getElementById('secret-setup-card');
+    const secretStatus = document.getElementById('secret-setup-status');
+    const secretAutoBtn = document.getElementById('secret-auto-btn');
+    const secretConfirmBtn = document.getElementById('secret-confirm-btn');
+    if (secretCard) {
+        if (secretAutoBtn && !secretAutoBtn._wired) {
+            secretAutoBtn._wired = true;
+            secretAutoBtn.addEventListener('click', () => submitSecretSetup(true));
+        }
+        if (secretConfirmBtn && !secretConfirmBtn._wired) {
+            secretConfirmBtn._wired = true;
+            secretConfirmBtn.addEventListener('click', () => submitSecretSetup(false));
+        }
+
+        if (gameState.secretSetupPhase && !gameState.isGameOver && !spectator) {
+            secretCard.style.display = 'block';
+            if (gameState.setupComplete) {
+                if (secretStatus) secretStatus.textContent = '✓ Your secret pieces are locked in! Waiting for opponent(s) to finish setup...';
+                if (secretAutoBtn) secretAutoBtn.style.display = 'none';
+                if (secretConfirmBtn) secretConfirmBtn.style.display = 'none';
+            } else {
+                const opts = gameState.secretOptions || { queens: 1, kings: 1, elizabeths: 0 };
+                const qCount = stagedSecrets.filter(s => s.type === 'queen').length;
+                const kCount = stagedSecrets.filter(s => s.type === 'king').length;
+                const eCount = stagedSecrets.filter(s => s.type === 'queen_elizabeth').length;
+                const parts = [];
+                if (opts.queens) parts.push(`Queens: ${qCount}/${opts.queens}`);
+                if (opts.kings) parts.push(`Kings: ${kCount}/${opts.kings}`);
+                if (opts.elizabeths) parts.push(`Elizabeths: ${eCount}/${opts.elizabeths}`);
+                if (secretStatus) {
+                    secretStatus.textContent = `Click your pawns on the board to cycle secret roles (${parts.join(', ')}), then Confirm — or click Auto-Assign.`;
+                }
+                if (secretAutoBtn) secretAutoBtn.style.display = '';
+                if (secretConfirmBtn) secretConfirmBtn.style.display = '';
+            }
+        } else {
+            secretCard.style.display = 'none';
+        }
+    }
+
+    const isKungFu = String(gameState.variant || '').includes('kungfu');
+    const isMultiPlayer = Array.isArray(gameState.players) && gameState.players.length > 2;
+    const multiListEl = document.getElementById('multiplayer-list');
+    const whitePlayerDiv = document.querySelector('.player.white-player');
+    const blackPlayerDiv = document.querySelector('.player.black-player');
+
+    if (isMultiPlayer && multiListEl) {
+        multiListEl.style.display = 'flex';
+        if (whitePlayerDiv) whitePlayerDiv.style.display = 'none';
+        if (blackPlayerDiv) blackPlayerDiv.style.display = 'none';
+
+        const eliminated = gameState.eliminatedColors || [];
+        const colorSwatches = {
+            white: '#f8fafc',
+            black: '#334155',
+            red: '#ef4444',
+            blue: '#3b82f6',
+            yellow: '#eab308',
+            green: '#22c55e'
+        };
+        const mpHtml = gameState.players.map(p => {
+            const isElim = eliminated.includes(p.color);
+            const isActive = !isKungFu && !gameState.isGameOver && gameState.currentColor === p.color;
+            const isYou = !spectator && myColor === p.color ? ' (You)' : '';
+            const eloVal = gameState.playerElos && gameState.playerElos[p.name] ? ` (${Math.round(gameState.playerElos[p.name])})` : '';
+            const timeLeft = (gameState.timeRemaining && gameState.timeRemaining[p.color] !== undefined)
+                ? gameState.timeRemaining[p.color]
+                : 600000;
+            const borderStyle = isActive ? 'border: 2px solid var(--primary);' : 'border: 1px solid rgba(255,255,255,0.1);';
+            const opacityStyle = isElim ? 'opacity: 0.45; text-decoration: line-through;' : '';
+            return `
+                <div class="player" style="padding: 0.5rem; border-radius: 6px; ${borderStyle} ${opacityStyle}">
+                    <div class="player-details" style="display: flex; justify-content: space-between; align-items: center;">
+                        <span>
+                            <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${colorSwatches[p.color] || '#888'};margin-right:6px;border:1px solid #fff;"></span>
+                            <strong>${p.name}</strong>${eloVal}${isYou}
+                        </span>
+                        ${isKungFu ? '' : `<span class="timer-display"><span id="mp-timer-${p.color}">${formatTimeMs(timeLeft)}</span></span>`}
+                    </div>
+                </div>
+            `;
+        }).join('');
+        safeUpdateHtml(multiListEl, mpHtml);
+        if (!isKungFu) {
+            gameState.players.forEach(p => {
+                const el = document.getElementById(`mp-timer-${p.color}`);
+                if (el && gameState.timeRemaining && gameState.timeRemaining[p.color] !== undefined) {
+                    updateTimerDisplay(el, gameState.timeRemaining[p.color]);
+                }
+            });
+        }
+    } else {
+        if (multiListEl) multiListEl.style.display = 'none';
+        if (whitePlayerDiv) whitePlayerDiv.style.display = '';
+        if (blackPlayerDiv) blackPlayerDiv.style.display = '';
+
+        // Update player names
+        const p1You = (!spectator && myColor === 'white') ? ' (You)' : '';
+        const p2You = (!spectator && myColor === 'black') ? ' (You)' : '';
+
+        whitePlayerName.textContent = (gameState.player1 || 'Player 1') + (gameState.player1Elo ? ` (${Math.round(gameState.player1Elo)})` : '') + p1You;
+        blackPlayerName.textContent = (gameState.player2 || 'Player 2') + (gameState.player2Elo ? ` (${Math.round(gameState.player2Elo)})` : '') + p2You;
+    }
 
     // Update variant badge (only when variant actually changes to avoid reflow)
     const variantBadgeEl = document.getElementById('game-variant-badge');
@@ -210,10 +444,12 @@ function renderGame() {
         safeUpdateHtml(variantBadgeEl, newBadge);
     }
 
-    // Kung Fu Chess: Hide timers and update turn indicator
-    const isKungFu = gameState.variant === 'kungfu';
-
-    if (isKungFu) {
+    if (gameState.secretSetupPhase && !gameState.isGameOver) {
+        turnIndicator.textContent = spectator
+            ? '🔒 Secret Setup Phase — Players Assigning Pieces...'
+            : (gameState.setupComplete ? '🔒 Waiting for Opponent Setup...' : '🔒 Secret Setup Phase — Assign Your Pawns!');
+        turnIndicator.classList.remove('time-scramble');
+    } else if (isKungFu) {
         // Hide timer displays for Kung Fu
         document.querySelectorAll('.timer-display').forEach(el => el.style.display = 'none');
         turnIndicator.textContent = '⚡ Kung Fu Chess - Move Anytime!';
@@ -222,7 +458,10 @@ function renderGame() {
         // Show timers for other variants
         document.querySelectorAll('.timer-display').forEach(el => el.style.display = '');
         // Update turn indicator
-        const activeTimeMs = gameState.isWhiteTurn ? gameState.whiteTimeRemaining : gameState.blackTimeRemaining;
+        const activeColor = gameState.currentColor || (gameState.isWhiteTurn ? 'white' : 'black');
+        const activeTimeMs = (gameState.timeRemaining && gameState.timeRemaining[activeColor] !== undefined)
+            ? gameState.timeRemaining[activeColor]
+            : (gameState.isWhiteTurn ? gameState.whiteTimeRemaining : gameState.blackTimeRemaining);
         const isTimeScramble = activeTimeMs < 180000; // < 3 minutes
         if (isTimeScramble) {
             turnIndicator.textContent = `⚠️ ${gameState.currentPlayer}'s Turn – Time Scramble!`;
@@ -234,32 +473,34 @@ function renderGame() {
     }
 
     // Highlight active player (not for Kung Fu since both can move)
-    document.querySelectorAll('.player').forEach(p => {
-        p.classList.remove('active');
-        p.classList.remove('time-scramble');
-    });
-    if (!isKungFu) {
-        const activeTimeMs = gameState.isWhiteTurn ? gameState.whiteTimeRemaining : gameState.blackTimeRemaining;
-        const isTimeScramble = activeTimeMs < 180000;
-        if (gameState.isWhiteTurn) {
-            const whitePlayerEl = document.querySelector('.white-player');
-            if (whitePlayerEl) {
-                whitePlayerEl.classList.add('active');
-                if (isTimeScramble) whitePlayerEl.classList.add('time-scramble');
-            }
-        } else {
-            const blackPlayerEl = document.querySelector('.black-player');
-            if (blackPlayerEl) {
-                blackPlayerEl.classList.add('active');
-                if (isTimeScramble) blackPlayerEl.classList.add('time-scramble');
+    if (!isMultiPlayer) {
+        document.querySelectorAll('.player').forEach(p => {
+            p.classList.remove('active');
+            p.classList.remove('time-scramble');
+        });
+        if (!isKungFu) {
+            const activeTimeMs = gameState.isWhiteTurn ? gameState.whiteTimeRemaining : gameState.blackTimeRemaining;
+            const isTimeScramble = activeTimeMs < 180000;
+            if (gameState.isWhiteTurn) {
+                const whitePlayerEl = document.querySelector('.white-player');
+                if (whitePlayerEl) {
+                    whitePlayerEl.classList.add('active');
+                    if (isTimeScramble) whitePlayerEl.classList.add('time-scramble');
+                }
+            } else {
+                const blackPlayerEl = document.querySelector('.black-player');
+                if (blackPlayerEl) {
+                    blackPlayerEl.classList.add('active');
+                    if (isTimeScramble) blackPlayerEl.classList.add('time-scramble');
+                }
             }
         }
-    }
 
-    // Update timers (skip for Kung Fu)
-    if (!isKungFu) {
-        updateTimerDisplay(whiteTimer, gameState.whiteTimeRemaining);
-        updateTimerDisplay(blackTimer, gameState.blackTimeRemaining);
+        // Update timers (skip for Kung Fu)
+        if (!isKungFu) {
+            updateTimerDisplay(whiteTimer, gameState.whiteTimeRemaining);
+            updateTimerDisplay(blackTimer, gameState.blackTimeRemaining);
+        }
     }
 
     renderEvalBar();
@@ -294,25 +535,16 @@ function renderGame() {
         gameTimerEl.textContent = `Last update: ${now.toLocaleTimeString()}`;
     }
 
-    // Debug log
-    console.log('State updated:', {
-        turn: gameState.isWhiteTurn ? 'White' : 'Black',
-        currentPlayer: gameState.currentPlayer,
-        myName: currentPlayerName,
-        canMove: gameState.currentPlayer.toLowerCase() === currentPlayerName.toLowerCase()
-    });
+    if (gameState.drawOfferedBy && !gameState.isGameOver && !spectator && myColor && myColor !== gameState.drawOfferedBy) {
+        const offererObj = Array.isArray(gameState.players)
+            ? gameState.players.find(p => p.color === gameState.drawOfferedBy)
+            : null;
+        const offeredBy = offererObj
+            ? offererObj.name
+            : (gameState.drawOfferedBy === 'white' ? gameState.player1 : gameState.player2);
 
-    if (gameState.drawOfferedBy && !gameState.isGameOver) {
-        const offeredBy = gameState.drawOfferedBy === 'white' ? gameState.player1 : gameState.player2;
-        const canRespond = (gameState.drawOfferedBy === 'white' && currentPlayerName.toLowerCase() === gameState.player2.toLowerCase()) ||
-            (gameState.drawOfferedBy === 'black' && currentPlayerName.toLowerCase() === gameState.player1.toLowerCase());
-
-        if (canRespond) {
-            drawOfferCard.style.display = 'block';
-            drawOfferText.textContent = `${offeredBy} has offered a draw.`;
-        } else {
-            drawOfferCard.style.display = 'none';
-        }
+        drawOfferCard.style.display = 'block';
+        drawOfferText.textContent = `${offeredBy} has offered a draw.`;
     } else {
         drawOfferCard.style.display = 'none';
     }
@@ -413,12 +645,17 @@ function initBoard() {
 
             square.addEventListener('touchstart', (e) => {
                 e.preventDefault();
+                if (!gameState || gameState.isGameOver || window.isSpectatorMode()) return;
+
+                if (gameState.secretSetupPhase && !gameState.setupComplete) {
+                    handleSquareClick(x, y);
+                    return;
+                }
 
                 // Check if there's a piece to potentially drag
-                const piece = gameState.board[x][y];
-                const amIWhite = (gameState.player1.toLowerCase() === currentPlayerName.toLowerCase());
+                const piece = gameState.board[x] && gameState.board[x][y];
 
-                if (piece && piece.isWhite === amIWhite) {
+                if (piece && piece !== 'invalid' && isMyPiece(piece)) {
                     // Start drag mode immediately
                     touchDragState = {
                         startX: x,
@@ -442,7 +679,13 @@ function initBoard() {
                     if (isValidMove) {
                         const startX = selectedSquare.x;
                         const startY = selectedSquare.y;
+                        const movingPiece = gameState.board[startX] && gameState.board[startX][startY];
                         clearSelection();
+                        if (shouldPromptPromotion(movingPiece, x, y)) {
+                            pendingMove = { startX, startY, endX: x, endY: y };
+                            promotionDialog.classList.add('show');
+                            return;
+                        }
                         makeMove(startX, startY, x, y);
                     } else {
                         clearSelection();
@@ -514,8 +757,14 @@ function initBoard() {
                                 if (isValidMove) {
                                     const startX = touchDragState.startX;
                                     const startY = touchDragState.startY;
+                                    const movingPiece = gameState.board[startX] && gameState.board[startX][startY];
                                     clearSelection();
-                                    makeMove(startX, startY, targetX, targetY);
+                                    if (shouldPromptPromotion(movingPiece, targetX, targetY)) {
+                                        pendingMove = { startX, startY, endX: targetX, endY: targetY };
+                                        promotionDialog.classList.add('show');
+                                    } else {
+                                        makeMove(startX, startY, targetX, targetY);
+                                    }
                                 } else {
                                     clearSelection();
                                 }
@@ -681,7 +930,7 @@ function updateBoard(forceRefresh = false) {
             }
 
             // King of the Hill: Highlight center squares
-            if (gameState.variant === 'kingofthehill') {
+            if (String(gameState.variant || '').includes('kingofthehill')) {
                 if ((x === 3 || x === 4) && (y === 3 || y === 4)) {
                     square.classList.add('koth-center');
                 }
@@ -858,7 +1107,7 @@ function renderBoard() {
 
 // Handle square click
 async function handleSquareClick(x, y) {
-    if (gameState.isGameOver) return;
+    if (!gameState || gameState.isGameOver || window.isSpectatorMode()) return;
 
     // If viewing history, return to current position before allowing interaction
     if (isViewingHistory()) {
@@ -866,44 +1115,47 @@ async function handleSquareClick(x, y) {
         return;
     }
 
-    // Secret setup phase intercept
-    if (gameState.secretSetupPhase && !gameState.setupComplete) {
-        const piece = gameState.board[x][y];
-        const amIWhite = (gameState.player1.toLowerCase() === currentPlayerName.toLowerCase());
-        // In team modes, color check might be different, but for now we check player color
-        // Wait, the client is 'white' or 'black' based on player1/player2 or we can just check if they own the piece.
-        // Actually, piece.color exists!
-        // We can just use the server's validation, but client-side it's good to prevent mis-clicks.
-        if (piece && piece.type === 'pawn') {
-            const role = prompt("Make this pawn a secret [Q]ueen or [K]ing? (Cancel to ignore)");
-            if (role) {
-                let secretType = null;
-                if (role.toLowerCase() === 'q') secretType = 'queen';
-                if (role.toLowerCase() === 'k') secretType = 'king';
-                
-                if (secretType) {
-                    await fetch(`/api/game/${gameId}/action`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            player: currentPlayerName,
-                            action: { type: 'secret_setup', secrets: [{ x, y, type: secretType }] }
-                        })
-                    });
-                    showMessage('Secret setup sent.', 'success');
-                } else {
-                    showMessage('Invalid secret type.', 'error');
-                }
+    // Secret setup phase intercept (interactive staging without locking after 1 piece)
+    if (gameState.secretSetupPhase) {
+        if (gameState.setupComplete) {
+            showMessage('Waiting for opponent(s) to finish secret setup...', 'info');
+            return;
+        }
+        const piece = gameState.board[x] && gameState.board[x][y];
+        if (piece && piece !== 'invalid' && isMyPiece(piece) && piece.type === 'pawn') {
+            const opts = gameState.secretOptions || { queens: 1, kings: 1, elizabeths: 0 };
+            const existingIdx = stagedSecrets.findIndex(s => s.x === x && s.y === y);
+            const currentType = existingIdx >= 0 ? stagedSecrets[existingIdx].type : null;
+            if (existingIdx >= 0) stagedSecrets.splice(existingIdx, 1);
+
+            const qUsed = stagedSecrets.filter(s => s.type === 'queen').length;
+            const kUsed = stagedSecrets.filter(s => s.type === 'king').length;
+            const eUsed = stagedSecrets.filter(s => s.type === 'queen_elizabeth').length;
+
+            const order = ['queen', 'king', 'queen_elizabeth', null];
+            const startIdx = currentType ? order.indexOf(currentType) + 1 : 0;
+            let nextType = null;
+            for (let i = startIdx; i < order.length; i++) {
+                const candidate = order[i];
+                if (candidate === 'queen' && qUsed < (opts.queens || 0)) { nextType = 'queen'; break; }
+                if (candidate === 'king' && kUsed < (opts.kings || 0)) { nextType = 'king'; break; }
+                if (candidate === 'queen_elizabeth' && eUsed < (opts.elizabeths || 0)) { nextType = 'queen_elizabeth'; break; }
             }
-        } else if (piece) {
-            showMessage('You can only select pawns for secret setup.', 'info');
+
+            if (nextType) {
+                stagedSecrets.push({ x, y, type: nextType });
+            }
+            renderGame();
+            if (typeof updateBoardCanvas === 'function') updateBoardCanvas();
+        } else if (piece && piece !== 'invalid') {
+            showMessage('Click one of your own pawns to assign a secret role.', 'info');
         }
         return;
     }
 
     // Crazyhouse: If a pocket piece is selected, drop it
-    if (selectedDropPiece && gameState.variant === 'crazyhouse') {
-        const piece = gameState.board[x][y];
+    if (selectedDropPiece && String(gameState.variant || '').includes('crazyhouse')) {
+        const piece = gameState.board[x] && gameState.board[x][y];
         if (!piece) {
             // Empty square - drop the piece
             await dropPiece(x, y);
@@ -918,16 +1170,16 @@ async function handleSquareClick(x, y) {
         }
     }
 
-    const piece = gameState.board[x][y];
-    const amIWhite = (gameState.player1.toLowerCase() === currentPlayerName.toLowerCase());
+    const piece = gameState.board[x] && gameState.board[x][y];
+    if (piece === 'invalid') return;
 
     // If no piece selected yet: SELECT
     if (selectedSquare === null) {
         if (!piece) return;
-        if (piece.isWhite !== amIWhite) return;
+        if (!isMyPiece(piece)) return;
 
         // Kung Fu Cooldown Check
-        if (gameState.variant === 'kungfu' && gameState.cooldowns) {
+        if (String(gameState.variant || '').includes('kungfu') && gameState.cooldowns) {
             const key = `${x},${y}`;
             if (gameState.cooldowns[key] > Date.now()) {
                 showMessage('Piece is recharging!', 'warning');
@@ -956,8 +1208,8 @@ async function handleSquareClick(x, y) {
         let moveY = y;
 
         // Check if this is a click-on-rook-to-castle attempt
-        if (piece && piece.isWhite === amIWhite && piece.type === 'rook') {
-            const selectedPiece = gameState.board[selectedSquare.x][selectedSquare.y];
+        if (piece && isMyPiece(piece) && piece.type === 'rook') {
+            const selectedPiece = gameState.board[selectedSquare.x] && gameState.board[selectedSquare.x][selectedSquare.y];
             if (selectedPiece && selectedPiece.type === 'king') {
                 // Determine castling direction
                 const isKingside = x > selectedSquare.x;
@@ -973,7 +1225,7 @@ async function handleSquareClick(x, y) {
         }
 
         // Switch selection to own piece, UNLESS it's a valid castling move via clicking the rook
-        if (piece && piece.isWhite === amIWhite && !isValidMove) {
+        if (piece && isMyPiece(piece) && !isValidMove) {
             selectedSquare = { x, y };
             highlightSquare(x, y);
             fetchValidMoves(x, y);
@@ -982,16 +1234,28 @@ async function handleSquareClick(x, y) {
 
         // Only proceed if VALID
         if (isValidMove) {
+            const startX = selectedSquare.x;
+            const startY = selectedSquare.y;
+            const movingPiece = gameState.board[startX] && gameState.board[startX][startY];
+
+            if (shouldPromptPromotion(movingPiece, moveX, moveY)) {
+                pendingMove = { startX, startY, endX: moveX, endY: moveY };
+                clearSelection();
+                promotionDialog.classList.add('show');
+                return;
+            }
+
             const initialMinutes = gameState.timeControl || 10;
             const needsConfirmation = initialMinutes > 30 && !gameState.isGameOver;
 
             if (needsConfirmation) {
                 // Show confirmation modal
-                pendingMove = { startX: selectedSquare.x, startY: selectedSquare.y, endX: moveX, endY: moveY };
+                pendingMove = { startX, startY, endX: moveX, endY: moveY };
 
                 // Convert coords to algebraic for display
                 const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-                const target = `${files[moveX]}${8 - moveY}`;
+                const boardHeight = (gameState.board[0] && gameState.board[0].length) || 8;
+                const target = `${files[moveX] || moveX}${boardHeight - moveY}`;
 
                 document.getElementById('confirm-move-target').textContent = target;
                 document.getElementById('confirmation-modal').classList.add('show');
@@ -999,8 +1263,6 @@ async function handleSquareClick(x, y) {
             }
 
             // Move immediately
-            const startX = selectedSquare.x;
-            const startY = selectedSquare.y;
             clearSelection();
             await makeMove(startX, startY, moveX, moveY);
         } else {
@@ -1121,7 +1383,7 @@ function highlightSquareUnderTouch(clientX, clientY) {
 
 // Drag and Drop Handlers
 function handleDragStart(e, x, y) {
-    if (gameState.isGameOver) {
+    if (!gameState || gameState.isGameOver || window.isSpectatorMode()) {
         e.preventDefault();
         return;
     }
@@ -1133,23 +1395,14 @@ function handleDragStart(e, x, y) {
         return;
     }
 
-    const piece = gameState.board[x][y];
-    if (!piece) {
-        e.preventDefault();
-        return;
-    }
-
-    // Determine if I am White
-    const amIWhite = (gameState.player1.toLowerCase() === currentPlayerName.toLowerCase());
-
-    // Check piece ownership - can only drag my own pieces
-    if (piece.isWhite !== amIWhite) {
+    const piece = gameState.board[x] && gameState.board[x][y];
+    if (!piece || piece === 'invalid' || !isMyPiece(piece)) {
         e.preventDefault();
         return;
     }
 
     // Kung Fu: Check cooldown instead of turn
-    if (gameState.variant === 'kungfu') {
+    if (String(gameState.variant || '').includes('kungfu')) {
         if (gameState.cooldowns) {
             const key = `${x},${y}`;
             if (gameState.cooldowns[key] > Date.now()) {
@@ -1158,15 +1411,10 @@ function handleDragStart(e, x, y) {
             }
         }
     } else {
-        // Standard: Check if current player is a computer
-        const currentPlayerType = gameState.isWhiteTurn ? gameState.whitePlayerType : gameState.blackPlayerType;
-        if (currentPlayerType === 'computer') {
-            e.preventDefault();
-            return;
-        }
-
-        // Standard: Check if it's my turn
-        if (gameState.currentPlayer.toLowerCase() !== currentPlayerName.toLowerCase()) {
+        const activeColor = gameState.currentColor || (gameState.isWhiteTurn ? 'white' : 'black');
+        const currentPlayerType = (gameState.playerTypes && gameState.playerTypes[activeColor]) ||
+            (gameState.isWhiteTurn ? gameState.whitePlayerType : gameState.blackPlayerType);
+        if (currentPlayerType === 'computer' || getMyPlayerColor() !== activeColor) {
             e.preventDefault();
             return;
         }
@@ -1214,6 +1462,7 @@ function handleDragEnd(e) {
 
 async function handleDrop(e, x, y) {
     e.preventDefault();
+    if (!gameState || gameState.isGameOver || window.isSpectatorMode()) return;
 
     // Clean up drag states
     document.querySelectorAll('.square').forEach(sq => {
@@ -1228,20 +1477,17 @@ async function handleDrop(e, x, y) {
     if (start.x === x && start.y === y) return;
 
     // Check for promotion on drop
-    const movingPiece = gameState.board[start.x][start.y];
-    if (movingPiece && movingPiece.type === 'pawn') {
-        const isPromotion = (movingPiece.isWhite && y === 0) || (!movingPiece.isWhite && y === 7);
-        if (isPromotion) {
-            pendingMove = { startX: start.x, startY: start.y, endX: x, endY: y };
-            promotionDialog.classList.add('show');
+    const movingPiece = gameState.board[start.x] && gameState.board[start.x][start.y];
+    if (shouldPromptPromotion(movingPiece, x, y)) {
+        pendingMove = { startX: start.x, startY: start.y, endX: x, endY: y };
+        promotionDialog.classList.add('show');
 
-            // Clean up drag visual states
-            document.querySelectorAll('.square').forEach(sq => {
-                sq.classList.remove('dragging', 'drag-over');
-            });
-            clearSelection();
-            return;
-        }
+        // Clean up drag visual states
+        document.querySelectorAll('.square').forEach(sq => {
+            sq.classList.remove('dragging', 'drag-over');
+        });
+        clearSelection();
+        return;
     }
 
     clearSelection();
@@ -1250,6 +1496,7 @@ async function handleDrop(e, x, y) {
 
 // Make a move
 async function makeMove(startX, startY, endX, endY, promotionPiece = 'queen') {
+    if (window.isSpectatorMode()) return;
     try {
         const response = await fetch(`/api/game/${gameId}/move`, {
             method: 'POST',
@@ -1335,16 +1582,13 @@ function showCelebration() {
     }
 
     // Set Header based on termination reason
+    const myColor = getMyPlayerColor();
+    const isPlayer = !window.isSpectatorMode();
     if (gameState.winner) {
-        // Determine who viewing is
         const viewerNameLower = (currentPlayerName || '').toLowerCase();
         const winnerLower = gameState.winner.toLowerCase();
-        const p1Lower = (gameState.player1 || '').toLowerCase();
-        const p2Lower = (gameState.player2 || '').toLowerCase();
-        
-        const isPlayer = viewerNameLower === p1Lower || viewerNameLower === p2Lower;
-        const viewerWon = winnerLower === viewerNameLower;
-        const loserName = gameState.winner === gameState.player1 ? gameState.player2 : gameState.player1;
+        const viewerWon = isPlayer && winnerLower === viewerNameLower;
+        const loserName = gameState.winner === gameState.player1 ? (gameState.player2 || 'Opponent') : (gameState.player1 || 'Opponent');
 
         if (isPlayer) {
             // Player view
@@ -1411,6 +1655,9 @@ function showCelebration() {
     const AUTO_CLOSE_SECONDS = 20;
     let closeCountdown = AUTO_CLOSE_SECONDS;
 
+    const existingCountdown = document.getElementById('close-countdown');
+    if (existingCountdown) existingCountdown.remove();
+
     // Create countdown display element
     const countdownEl = document.createElement('div');
     countdownEl.id = 'close-countdown';
@@ -1436,66 +1683,59 @@ function showCelebration() {
         }
     }, 1000);
 
-    // Prepare player data for ranking
-    const p1 = {
-        name: gameState.player1,
-        isMe: gameState.player1.toLowerCase() === currentPlayerName.toLowerCase(),
-        time: gameState.whiteTimeRemaining,
-        color: 'White'
-    };
-    const p2 = {
-        name: gameState.player2,
-        isMe: gameState.player2.toLowerCase() === currentPlayerName.toLowerCase(),
-        time: gameState.blackTimeRemaining,
-        color: 'Black'
-    };
-
+    // Prepare player data for ranking (supports 2, 3, and 4 player games)
     let ranked = [];
-    if (gameState.winner) {
-        if (gameState.winner === p1.name) {
-            ranked = [p1, p2];
+    if (Array.isArray(gameState.players) && gameState.players.length > 0) {
+        const allEntries = gameState.players.map(p => ({
+            name: p.name,
+            isMe: isPlayer && myColor === p.color,
+            time: (gameState.timeRemaining && gameState.timeRemaining[p.color] !== undefined)
+                ? gameState.timeRemaining[p.color]
+                : (p.color === 'white' ? gameState.whiteTimeRemaining : gameState.blackTimeRemaining),
+            color: p.color
+        }));
+        if (gameState.winner) {
+            ranked = [
+                ...allEntries.filter(e => e.name === gameState.winner),
+                ...allEntries.filter(e => e.name !== gameState.winner)
+            ];
         } else {
-            ranked = [p2, p1];
+            ranked = allEntries;
         }
     } else {
-        // Draw - sort by time remaining? Or just P1/P2
-        ranked = [p1, p2];
+        const p1 = {
+            name: gameState.player1,
+            isMe: isPlayer && myColor === 'white',
+            time: gameState.whiteTimeRemaining,
+            color: 'White'
+        };
+        const p2 = {
+            name: gameState.player2,
+            isMe: isPlayer && myColor === 'black',
+            time: gameState.blackTimeRemaining,
+            color: 'Black'
+        };
+        ranked = (gameState.winner && gameState.winner === p2.name) ? [p2, p1] : [p1, p2];
     }
 
     // Generate Cards
     let html = '';
-
-    // 1. Winner / First Place
-    const winner = ranked[0];
-    const winnerTimeObj = formatTimeMsObj(winner.time);
-    const winnerTimeText = `${winnerTimeObj} left`;
-
-    html += `
-        <div class="result-card gold">
-            <span class="result-medal">${gameState.winner ? '🥇' : '🤝'}</span>
-            <div class="result-info">
-                <div class="result-name">${formatPlayerName(winner.name)}</div>
-                <div class="result-position">${gameState.winner ? 'Winner' : 'Draw'}</div>
+    ranked.forEach((entry, idx) => {
+        const cardClass = idx === 0 ? 'gold' : (idx === 1 ? 'silver' : 'bronze');
+        const medal = !gameState.winner ? '🤝' : (idx === 0 ? '🥇' : (idx === 1 ? '🥈' : '🥉'));
+        const posLabel = !gameState.winner ? 'Draw' : (idx === 0 ? 'Winner' : `Place #${idx + 1}`);
+        const timeText = `${formatTimeMsObj(entry.time || 0)} left`;
+        html += `
+            <div class="result-card ${cardClass}">
+                <span class="result-medal">${medal}</span>
+                <div class="result-info">
+                    <div class="result-name">${formatPlayerName(entry.name)}</div>
+                    <div class="result-position">${posLabel}</div>
+                </div>
+                <span class="result-score">${timeText}</span>
             </div>
-            <span class="result-score">${winnerTimeText}</span>
-        </div>
-    `;
-
-    // 2. Loser / Second Place
-    const loser = ranked[1];
-    const loserTimeObj = formatTimeMsObj(loser.time);
-    const loserTimeText = `${loserTimeObj} left`;
-
-    html += `
-        <div class="result-card silver">
-            <span class="result-medal">${gameState.winner ? '🥈' : '🤝'}</span>
-            <div class="result-info">
-                <div class="result-name">${formatPlayerName(loser.name)}</div>
-                <div class="result-position">${gameState.winner ? 'Runner Up' : 'Draw'}</div>
-            </div>
-            <span class="result-score">${loserTimeText}</span>
-        </div>
-    `;
+        `;
+    });
 
     // 3. Stats Footer
     const moveCount = Math.ceil((gameState.moveHistory ? gameState.moveHistory.length : 0) / 2);
@@ -1549,7 +1789,7 @@ function formatTimeMsObj(ms) {
 
 // Helper: Format player name
 function formatPlayerName(name) {
-    if (name && name.toLowerCase() === currentPlayerName.toLowerCase()) {
+    if (!window.isSpectatorMode() && name && name.toLowerCase() === currentPlayerName.toLowerCase()) {
         return `${name} (You)`;
     }
     return name;
@@ -1602,6 +1842,7 @@ function createConfetti() {
 
 // Resign
 resignBtn.addEventListener('click', async () => {
+    if (window.isSpectatorMode()) return;
     if (!confirm('Are you sure you want to resign?')) return;
 
     try {
@@ -1615,6 +1856,8 @@ resignBtn.addEventListener('click', async () => {
         if (result.success) {
             await updateGameState();
             handleGameOver();
+        } else {
+            showMessage(result.message || 'Error resigning', 'error');
         }
     } catch (error) {
         showMessage('Error resigning', 'error');
@@ -1623,6 +1866,7 @@ resignBtn.addEventListener('click', async () => {
 
 // Offer draw
 drawBtn.addEventListener('click', async () => {
+    if (window.isSpectatorMode()) return;
     if (!confirm('Offer a draw?')) return;
 
     try {
@@ -1637,7 +1881,7 @@ drawBtn.addEventListener('click', async () => {
             showMessage('Draw offered', 'success');
             await updateGameState();
         } else {
-            showMessage(result.error || 'Error offering draw', 'error');
+            showMessage(result.error || result.message || 'Error offering draw', 'error');
         }
     } catch (error) {
         showMessage('Error offering draw', 'error');
@@ -1646,10 +1890,12 @@ drawBtn.addEventListener('click', async () => {
 
 // Accept draw
 acceptDrawBtn.addEventListener('click', async () => {
+    if (window.isSpectatorMode()) return;
     try {
         const response = await fetch(`/api/game/${gameId}/accept-draw`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' }
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ player: currentPlayerName })
         });
 
         const result = await response.json();
@@ -1657,7 +1903,7 @@ acceptDrawBtn.addEventListener('click', async () => {
             await updateGameState();
             handleGameOver();
         } else {
-            showMessage(result.error || 'Error accepting draw', 'error');
+            showMessage(result.error || result.message || 'Error accepting draw', 'error');
         }
     } catch (error) {
         showMessage('Error accepting draw', 'error');
@@ -1666,10 +1912,12 @@ acceptDrawBtn.addEventListener('click', async () => {
 
 // Decline draw
 declineDrawBtn.addEventListener('click', async () => {
+    if (window.isSpectatorMode()) return;
     try {
         const response = await fetch(`/api/game/${gameId}/decline-draw`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' }
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ player: currentPlayerName })
         });
 
         const result = await response.json();
@@ -1677,7 +1925,7 @@ declineDrawBtn.addEventListener('click', async () => {
             showMessage('Draw declined', 'success');
             await updateGameState();
         } else {
-            showMessage(result.error || 'Error declining draw', 'error');
+            showMessage(result.error || result.message || 'Error declining draw', 'error');
         }
     } catch (error) {
         showMessage('Error declining draw', 'error');
@@ -1743,7 +1991,7 @@ function updateBoardOrientation() {
         boardContainer.style.order = 3;
         moveNavigation.style.order = 4;
         
-        const isPlayerBlack = currentPlayerName && gameState && gameState.player2.toLowerCase() === currentPlayerName.toLowerCase();
+        const isPlayerBlack = getMyPlayerColor() === 'black';
         
         if (isFlipped) {
             if (isPlayerBlack) {
@@ -1802,11 +2050,24 @@ function startClientTimer() {
     lastTickTime = Date.now();
 
     timerInterval = setInterval(() => {
-        if (!gameState || gameState.isGameOver) return;
+        if (!gameState || gameState.isGameOver || gameState.secretSetupPhase) return;
+        if (String(gameState.variant || '').includes('kungfu')) return;
 
         const now = Date.now();
         const delta = now - lastTickTime;
         lastTickTime = now;
+
+        const activeColor = gameState.currentColor || (gameState.isWhiteTurn ? 'white' : 'black');
+        const isMultiPlayer = Array.isArray(gameState.players) && gameState.players.length > 2;
+
+        if (isMultiPlayer && gameState.timeRemaining && gameState.timeRemaining[activeColor] !== undefined) {
+            gameState.timeRemaining[activeColor] -= delta;
+            const mpEl = document.getElementById(`mp-timer-${activeColor}`);
+            if (mpEl) updateTimerDisplay(mpEl, gameState.timeRemaining[activeColor]);
+            const isScramble = gameState.timeRemaining[activeColor] < 180000;
+            if (turnIndicator) turnIndicator.classList.toggle('time-scramble', isScramble);
+            return;
+        }
 
         if (gameState.isWhiteTurn) {
             gameState.whiteTimeRemaining -= delta;
@@ -1949,7 +2210,7 @@ function renderMaterial() {
 
 // Render Crazyhouse pocket pieces
 function renderPockets() {
-    const isCrazyhouse = gameState.variant === 'crazyhouse';
+    const isCrazyhouse = String(gameState.variant || '').includes('crazyhouse');
     const whitePocketDiv = document.getElementById('white-pocket');
     const blackPocketDiv = document.getElementById('black-pocket');
     const whitePiecesSpan = document.getElementById('white-pocket-pieces');
@@ -1990,15 +2251,15 @@ function renderPockets() {
 
 // Select a piece from pocket for dropping
 function selectDropPiece(type, color) {
-    const isMyPiece = (color === 'white' && currentPlayerName.toLowerCase() === gameState.player1.toLowerCase()) ||
-        (color === 'black' && currentPlayerName.toLowerCase() === gameState.player2.toLowerCase());
-    const isMyTurn = gameState.currentPlayer.toLowerCase() === currentPlayerName.toLowerCase();
+    if (window.isSpectatorMode()) return;
+    const myColor = getMyPlayerColor();
+    const activeColor = gameState.currentColor || (gameState.isWhiteTurn ? 'white' : 'black');
 
-    if (!isMyPiece) {
+    if (myColor !== color) {
         console.log('Not your piece to drop');
         return;
     }
-    if (!isMyTurn) {
+    if (!String(gameState.variant || '').includes('kungfu') && activeColor !== myColor) {
         console.log('Not your turn');
         return;
     }
@@ -2018,7 +2279,7 @@ function selectDropPiece(type, color) {
 
 // Drop a piece from pocket onto the board
 async function dropPiece(x, y) {
-    if (!selectedDropPiece) return;
+    if (!selectedDropPiece || window.isSpectatorMode()) return;
 
     const response = await fetch(`/api/game/${gameId}/drop`, {
         method: 'POST',
@@ -2065,7 +2326,11 @@ function updateMobilePlayerBars() {
     if (!mobileOpponentName) return; // Mobile elements don't exist
 
     // Determine who is opponent and who is current player
-    const amIWhite = (gameState.player1.toLowerCase() === currentPlayerName.toLowerCase());
+    const myColor = getMyPlayerColor();
+    const spectator = window.isSpectatorMode();
+    const amIWhite = myColor !== 'black';
+    const p1You = (!spectator && myColor === 'white') ? ' (You)' : '';
+    const p2You = (!spectator && myColor === 'black') ? ' (You)' : '';
 
     // If board is flipped, swap the display
     const showWhiteOnBottom = amIWhite !== isFlipped;
@@ -2375,6 +2640,10 @@ function renderHistoricalBoard(moveIndex) {
 // Build the board state at a specific move index (0 = starting position)
 function buildBoardAtMove(moveIndex) {
     if (!gameState) return null;
+    const vStr = String(gameState.variant || '');
+    if (vStr.includes('4player') || vStr.includes('6x6') || vStr.includes('4x4') || vStr.includes('hex') || vStr.includes('fogofwar')) {
+        return gameState.board;
+    }
 
     // Start with the initial board setup - use variant and startPosId for Chess960
     const board = createInitialBoard(gameState.variant, gameState.startPosId);
@@ -2447,7 +2716,7 @@ function createInitialBoard(variant, startPosId) {
 
     // Setup back rows
     let backRow;
-    if (variant === 'freestyle' && startPosId !== undefined && startPosId !== null) {
+    if (String(variant || '').includes('freestyle') && startPosId !== undefined && startPosId !== null) {
         // Chess960: Use the position ID to get the correct piece arrangement
         backRow = get960Position(startPosId);
     } else {

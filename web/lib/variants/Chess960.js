@@ -24,7 +24,7 @@ class Chess960 extends BaseVariant {
 
             for (let i = 0; i < 8; i++) {
                 const p = this.game.board.getPiece(i, row);
-                if (p && p.type === 'rook' && p.color === color) {
+                if (p && p.type === 'rook' && p.color === colorArg) {
                     if (i < kingFile) qsRookFile = i;
                     else if (i > kingFile) ksRookFile = i;
                 }
@@ -32,8 +32,8 @@ class Chess960 extends BaseVariant {
             return { ks: ksRookFile, qs: qsRookFile };
         };
 
-        this.game.whiteRookFiles = getRooks(true);
-        this.game.blackRookFiles = getRooks(false);
+        this.game.whiteRookFiles = getRooks('white');
+        this.game.blackRookFiles = getRooks('black');
     }
 
     isCastlingMove(startX, startY, endX, endY) {
@@ -65,6 +65,9 @@ class Chess960 extends BaseVariant {
         const rank = color === 'white' ? 7 : (color === 'black' ? 0 : null);
         if (rank === null) return false;
         const kingFile = game.getKingFile(color, rank);
+        const rookFile = isKingside ? files.ks : files.qs;
+        if (rookFile === -1) return false;
+        const isWhite = color === 'white';
 
         const destKingX = isKingside ? 6 : 2;
         const destRookX = isKingside ? 5 : 3;
@@ -87,11 +90,9 @@ class Chess960 extends BaseVariant {
     }
 
     setupComputerPlayer(computerPlayer) {
-        setTimeout(() => {
-            if (computerPlayer) {
-                computerPlayer.setChess960Mode(true);
-            }
-        }, 300); // Wait for Stockfish to initialize
+        if (computerPlayer) {
+            computerPlayer.setChess960Mode(true);
+        }
     }
 
     getRookStartX(color, isKingside) {

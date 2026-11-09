@@ -2,7 +2,11 @@ const BaseVariant = require('./BaseVariant');
 
 class Atomic extends BaseVariant {
     setupBoard() {
-        this.game.board.setupBoard();
+        const vStr = String(this.game.variant || '');
+        const hasCustomLayout = vStr.includes('freestyle') || vStr.includes('4player') || vStr.includes('6x6') || vStr.includes('4x4') || vStr.includes('hex');
+        if (!hasCustomLayout && this.game.board.width === 8 && this.game.board.height === 8) {
+            this.game.board.setupBoard();
+        }
     }
 
     isCastlingMove(startX, startY, endX, endY) {
@@ -74,7 +78,7 @@ class Atomic extends BaseVariant {
 
     overridesKingSafety(startX, startY, endX, endY, piece, capturedPiece) {
         if (capturedPiece) {
-            return this.wouldExplodeOpponentKing(startX, startY, endX, endY, piece.isWhite) && !this.wouldExplodeOwnKing(startX, startY, endX, endY);
+            return this.wouldExplodeOpponentKing(startX, startY, endX, endY, piece.color) && !this.wouldExplodeOwnKing(startX, startY, endX, endY);
         }
         return false;
     }
@@ -84,7 +88,7 @@ class Atomic extends BaseVariant {
         for (let y = 0; y < 8; y++) {
             for (let x = 0; x < 8; x++) {
                 const piece = this.game.board.getPiece(x, y);
-                if (piece && piece.type === 'king' && piece.isWhite === color && !piece.frozen) {
+                if (piece && piece.type === 'king' && piece.color === color && !piece.frozen) {
                     kings.push({x, y});
                 }
             }
@@ -96,7 +100,7 @@ class Atomic extends BaseVariant {
             const adjacent = this.getAdjacentSquares(king.x, king.y);
             for (const sq of adjacent) {
                 const piece = this.game.board.getPiece(sq.x, sq.y);
-                if (piece && piece.type === 'king' && piece.isWhite !== color) {
+                if (piece && piece.type === 'king' && piece.color !== color) {
                     adjacentToEnemyKing = true;
                     break;
                 }

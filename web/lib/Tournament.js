@@ -194,8 +194,8 @@ class Tournament {
             return;
         }
 
-        const isDraw = !winnerName;
-        const winner = winnerName ? this.getPlayerByName(winnerName) : null;
+        const isDraw = !winnerName || winnerName === 'draw';
+        const winner = (!isDraw && winnerName) ? this.getPlayerByName(winnerName) : null;
 
         // 1. Calculate Score Multipliers (BEFORE ELO updates)
         const durationMult = this.getDurationMultiplier(duration);

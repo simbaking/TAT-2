@@ -2,7 +2,7 @@ const BaseVariant = require('./BaseVariant');
 
 class KungFu extends BaseVariant {
     setupBoard() {
-        this.game.board.setupBoard();
+        // Board layout is initialized by the active layout strategy (Standard, Chess960, 4Player, etc.)
     }
 
     validateMove(fromFile, fromRank, toFile, toRank, color) {
@@ -27,7 +27,10 @@ class KungFu extends BaseVariant {
             this.game.winner = playerObj ? playerObj.name : color;
             
             this.game.termination = 'king_capture';
-            this.game.onGameOver({ winner: this.game.winner, reason: 'king_capture' });
+            if (this.game.onGameOver) {
+                this.game.onGameOver({ winner: this.game.winner, reason: 'king_capture' });
+            }
+            this.game.cleanup();
             return true;
         }
         return false;
@@ -47,11 +50,13 @@ class KungFu extends BaseVariant {
     }
 
     startGameHook() {
-        if (this.game.whitePlayerType === 'computer' && this.game.computerPlayers.white) {
-            this.game.startKungFuComputerLoop('white');
-        }
-        if (this.game.blackPlayerType === 'computer' && this.game.computerPlayers.black) {
-            this.game.startKungFuComputerLoop('black');
+        for (const p of this.game.players) {
+            const isComp = (this.game.playerTypes && this.game.playerTypes[p.color] === 'computer') ||
+                (p.color === 'white' && this.game.whitePlayerType === 'computer') ||
+                (p.color === 'black' && this.game.blackPlayerType === 'computer');
+            if (isComp && this.game.computerPlayers[p.color]) {
+                this.game.startKungFuComputerLoop(p.color);
+            }
         }
         return true;
     }

@@ -273,8 +273,11 @@ function createGame(playersArray, timeControlMinutes, incrementSeconds = 0, time
     };
 
     try {
-        // Assign colors based on position in randomized array
-        const colorNames = ['white', 'black', 'red', 'blue', 'green', 'yellow'];
+        // Assign colors based on variant and position in randomized array
+        const is4PlayerVariant = String(variant || '').toLowerCase().includes('4player');
+        const colorNames = is4PlayerVariant
+            ? ['red', 'blue', 'yellow', 'green']
+            : ['white', 'black', 'red', 'blue', 'yellow', 'green'];
         const assignedPlayers = gamePlayers.map((name, index) => ({
             name,
             color: colorNames[index] || `color${index}`
@@ -328,10 +331,8 @@ function createGame(playersArray, timeControlMinutes, incrementSeconds = 0, time
 
         activeGames.set(gameId, game);
 
-        if (hasComputer) {
-            console.log(`Starting game ${gameId} (variant: ${variant}, players: ${assignedPlayers.map(p => p.name).join(', ')})`);
-            game.startGame();
-        }
+        console.log(`Starting game ${gameId} (variant: ${variant}, players: ${assignedPlayers.map(p => p.name).join(', ')})`);
+        game.startGame();
 
         saveState(); // Save state after creation
 
@@ -1717,6 +1718,19 @@ app.post('/api/offers/accept', (req, res) => {
 
 // Chess Game Routes
 
+function getAuthorizedHumanParticipant(game, playerName) {
+    if (!game || !playerName || typeof playerName !== 'string') return null;
+    const normalized = playerName.trim().toLowerCase();
+    if (!normalized) return null;
+    const playerObj = game.players.find(p => p.name && p.name.toLowerCase() === normalized);
+    if (!playerObj) return null;
+    // Block spectators from spoofing a computer player's name
+    if (game.playerTypes && game.playerTypes[playerObj.color] === 'computer') return null;
+    const tPlayer = tournament.getPlayerByName(playerObj.name);
+    if (tPlayer && tPlayer.isComputerPlayer()) return null;
+    return playerObj;
+}
+
 // Start a new game
 app.post('/api/game/start', (req, res) => {
     const { player1, player2, timeControl, increment, variant } = req.body;
@@ -1736,17 +1750,19 @@ app.post('/api/game/start', (req, res) => {
 // Send custom action (e.g., Secret Chess setup)
 app.post('/api/game/:gameId/action', (req, res) => {
     const { gameId } = req.params;
-    const { player, action } = req.body;
+    const { player, action } = req.body || {};
     
     const game = activeGames.get(gameId);
     if (!game) return res.status(404).json({ error: 'Game not found' });
     
-    const playerObj = game.players.find(p => p.name === player);
-    if (!playerObj) return res.status(400).json({ error: 'Player not in game' });
+    const participant = getAuthorizedHumanParticipant(game, player);
+    if (!participant) {
+        return res.status(403).json({ success: false, error: 'Spectators cannot affect games' });
+    }
 
     let handled = false;
     for (const strategy of game.variantStrategies) {
-        if (strategy.handleAction && strategy.handleAction(action, playerObj.color)) {
+        if (strategy.handleAction && strategy.handleAction(action, participant.color)) {
             handled = true;
             break;
         }
@@ -1758,14 +1774,14 @@ app.post('/api/game/:gameId/action', (req, res) => {
         saveState();
         return res.json({ success: true });
     } else {
-        return res.status(400).json({ error: 'Action not handled by any variant' });
+        return res.status(400).json({ success: false, error: 'Action not handled by any variant' });
     }
 });
 
-// Get game state
+// Get game state (viewable by any human player or spectator)
 app.get('/api/game/:gameId', (req, res) => {
     const { gameId } = req.params;
-    const { player } = req.query;
+    const { player, spectate } = req.query;
     const game = activeGames.get(gameId);
 
     if (!game) {
@@ -1777,14 +1793,27 @@ app.get('/api/game/:gameId', (req, res) => {
         game.checkTimeout();
     }
 
-    const gameState = game.getState(player);
+    const participant = spectate === '1' ? null : getAuthorizedHumanParticipant(game, player);
+    const effectiveViewerName = participant ? participant.name : null;
+    const gameState = game.getState(effectiveViewerName);
 
-    // Inject ELOs
+    gameState.isSpectator = !participant;
+    gameState.viewerColor = participant ? participant.color : null;
+
+    // Inject ELOs for legacy 2P fields and full playerElos map
     const p1 = tournament.getPlayerByName(game.player1);
     const p2 = tournament.getPlayerByName(game.player2);
 
     gameState.player1Elo = p1 ? p1.getElo() : null;
     gameState.player2Elo = p2 ? p2.getElo() : null;
+    gameState.playerElos = gameState.playerElos || {};
+    for (const gp of game.players) {
+        const tp = tournament.getPlayerByName(gp.name);
+        if (tp) {
+            gameState.playerElos[gp.color] = tp.getElo();
+            gameState.playerElos[gp.name] = tp.getElo();
+        }
+    }
 
     // Add tournament time remaining
     if (tournament.mode === 'survival' && player) {
@@ -1827,25 +1856,22 @@ app.get('/api/game/:gameId/valid-moves', (req, res) => {
 // Make a move
 app.post('/api/game/:gameId/move', (req, res) => {
     const { gameId } = req.params;
-    const { startX, startY, endX, endY, player, promotionPiece } = req.body;
-
-    console.log(`Move request for game ${gameId}: ${startX},${startY} -> ${endX},${endY} by ${player} (promo: ${promotionPiece})`);
+    const { startX, startY, endX, endY, player, promotionPiece } = req.body || {};
 
     const game = activeGames.get(gameId);
     if (!game) {
         return res.status(404).json({ error: 'Game not found' });
     }
 
-    const result = game.makeMove(startX, startY, endX, endY, player, promotionPiece);
-    console.log(`Move result:`, result);
-    // Scoring is now handled by the callback passed to ChessGame constructor
-
-    // After a successful move, check if it's now a computer's turn
-    // Logic moved to ChessGame.js to avoid double scheduling
-    if (result.success && !game.isGameOver) {
-        // We rely on ChessGame.js to handle computer moves automatically
-        // via its internal makeMove -> scheduleNextMove loop
+    const participant = getAuthorizedHumanParticipant(game, player);
+    if (!participant) {
+        return res.status(403).json({ success: false, error: 'Spectators cannot affect games' });
     }
+
+    console.log(`Move request for game ${gameId}: ${startX},${startY} -> ${endX},${endY} by ${participant.name} (promo: ${promotionPiece})`);
+
+    const result = game.makeMove(startX, startY, endX, endY, participant.name, promotionPiece);
+    console.log(`Move result:`, result);
 
     res.json(result);
 });
@@ -1853,16 +1879,21 @@ app.post('/api/game/:gameId/move', (req, res) => {
 // Crazyhouse: Drop a piece from reserve
 app.post('/api/game/:gameId/drop', (req, res) => {
     const { gameId } = req.params;
-    const { pieceType, x, y, player } = req.body;
-
-    console.log(`Drop request for game ${gameId}: ${pieceType} @ ${x},${y} by ${player}`);
+    const { pieceType, x, y, player } = req.body || {};
 
     const game = activeGames.get(gameId);
     if (!game) {
         return res.status(404).json({ error: 'Game not found' });
     }
 
-    const result = game.dropPiece(pieceType, x, y, player);
+    const participant = getAuthorizedHumanParticipant(game, player);
+    if (!participant) {
+        return res.status(403).json({ success: false, error: 'Spectators cannot affect games' });
+    }
+
+    console.log(`Drop request for game ${gameId}: ${pieceType} @ ${x},${y} by ${participant.name}`);
+
+    const result = game.dropPiece(pieceType, x, y, participant.name);
     console.log(`Drop result:`, result);
 
     res.json(result);
@@ -1889,40 +1920,46 @@ app.get('/api/game/:gameId/moves', (req, res) => {
 // Resign
 app.post('/api/game/:gameId/resign', (req, res) => {
     const { gameId } = req.params;
-    const { player } = req.body;
+    const { player } = req.body || {};
 
     const game = activeGames.get(gameId);
     if (!game) {
         return res.status(404).json({ error: 'Game not found' });
     }
 
-    // Convert player name to color (case-insensitive)
-    const color = player.toLowerCase() === game.player1.toLowerCase() ? 'white' : 'black';
-    const result = game.resign(color);
-
-    if (!result.success) {
-        return res.status(400).json({ error: result.error });
+    const participant = getAuthorizedHumanParticipant(game, player);
+    if (!participant) {
+        return res.status(403).json({ success: false, error: 'Spectators cannot affect games' });
     }
 
-    res.json({ success: true, winner: game.winner });
+    const result = game.resign(participant.color);
+
+    if (!result.success) {
+        return res.status(400).json({ success: false, error: result.error });
+    }
+
+    res.json({ success: true, winner: game.winner, eliminated: result.eliminated || null });
 });
 
 // Offer draw
 app.post('/api/game/:gameId/offer-draw', (req, res) => {
     const { gameId } = req.params;
-    const { player } = req.body;
+    const { player } = req.body || {};
 
     const game = activeGames.get(gameId);
     if (!game) {
         return res.status(404).json({ error: 'Game not found' });
     }
 
-    // Convert player name to color (case-insensitive)
-    const color = player.toLowerCase() === game.player1.toLowerCase() ? 'white' : 'black';
-    const result = game.offerDraw(color);
+    const participant = getAuthorizedHumanParticipant(game, player);
+    if (!participant) {
+        return res.status(403).json({ success: false, error: 'Spectators cannot affect games' });
+    }
+
+    const result = game.offerDraw(participant.color);
 
     if (!result.success) {
-        return res.status(400).json({ error: result.error });
+        return res.status(400).json({ success: false, error: result.error });
     }
 
     res.json({ success: true, message: 'Draw offered' });
@@ -1931,16 +1968,26 @@ app.post('/api/game/:gameId/offer-draw', (req, res) => {
 // Accept draw
 app.post('/api/game/:gameId/accept-draw', (req, res) => {
     const { gameId } = req.params;
+    const { player } = req.body || {};
 
     const game = activeGames.get(gameId);
     if (!game) {
         return res.status(404).json({ error: 'Game not found' });
     }
 
+    const participant = getAuthorizedHumanParticipant(game, player);
+    if (!participant) {
+        return res.status(403).json({ success: false, error: 'Spectators cannot affect games' });
+    }
+
+    if (game.drawOfferedBy && participant.color === game.drawOfferedBy) {
+        return res.status(400).json({ success: false, error: 'Cannot accept your own draw offer' });
+    }
+
     const result = game.acceptDraw();
 
     if (!result.success) {
-        return res.status(400).json({ error: result.error });
+        return res.status(400).json({ success: false, error: result.error });
     }
 
     res.json({ success: true, message: 'Draw accepted' });
@@ -1949,46 +1996,59 @@ app.post('/api/game/:gameId/accept-draw', (req, res) => {
 // Decline draw
 app.post('/api/game/:gameId/decline-draw', (req, res) => {
     const { gameId } = req.params;
+    const { player } = req.body || {};
 
     const game = activeGames.get(gameId);
     if (!game) {
         return res.status(404).json({ error: 'Game not found' });
     }
 
+    const participant = getAuthorizedHumanParticipant(game, player);
+    if (!participant) {
+        return res.status(403).json({ success: false, error: 'Spectators cannot affect games' });
+    }
+
+    if (game.drawOfferedBy && participant.color === game.drawOfferedBy) {
+        return res.status(400).json({ success: false, error: 'Cannot decline your own draw offer' });
+    }
+
     const result = game.declineDraw();
 
     if (!result.success) {
-        return res.status(400).json({ error: result.error });
+        return res.status(400).json({ success: false, error: result.error });
     }
 
     res.json({ success: true, message: 'Draw declined' });
 });
 
-// Get list of active games
+// Get list of active games (all games viewable by any human player)
 app.get('/api/games', (req, res) => {
     const games = Array.from(activeGames.values())
         .filter(game => !game.isGameOver) // Hide completed games from the active games list
         .map(game => {
             const state = game.getState();
-        return {
-            gameId: state.gameId,
-            player1: state.player1,
-            player2: state.player2,
-            players: state.players,
-            isGameOver: state.isGameOver,
-            winner: state.winner,
-            currentPlayer: state.currentPlayer,
-            timeControl: state.timeControl,
-            increment: state.increment,
-            duration: state.duration,
-            variant: state.variant,
-            player1Elo: state.player1Elo,
-            player2Elo: state.player2Elo,
-            tournamentTimeRemaining: tournament.getRemainingTime(),
-            player1TimeLeft: tournament.getPlayerByName(state.player1)?.timeLeft || 0,
-            player2TimeLeft: tournament.getPlayerByName(state.player2)?.timeLeft || 0
-        };
-    });
+            return {
+                gameId: state.gameId,
+                player1: state.player1,
+                player2: state.player2,
+                players: state.players,
+                playerTypes: state.playerTypes,
+                isGameOver: state.isGameOver,
+                winner: state.winner,
+                currentPlayer: state.currentPlayer,
+                moveCount: state.moveHistory ? state.moveHistory.length : 0,
+                timeControl: state.timeControl,
+                increment: state.increment,
+                duration: state.duration,
+                variant: state.variant,
+                player1Elo: state.player1Elo,
+                player2Elo: state.player2Elo,
+                playerElos: state.playerElos,
+                tournamentTimeRemaining: tournament.getRemainingTime(),
+                player1TimeLeft: tournament.getPlayerByName(state.player1)?.timeLeft || 0,
+                player2TimeLeft: tournament.getPlayerByName(state.player2)?.timeLeft || 0
+            };
+        });
     res.json({ games, mode: tournament.mode });
 });
 

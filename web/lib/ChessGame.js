@@ -20,9 +20,12 @@ class ChessGame {
             this.playerElos = cooldownOrElos || {};
         } else {
             // Legacy 2-player signature
+            const legacyVariantStr = String(variantOrPos || 'standard');
+            const p1Color = legacyVariantStr.includes('4player') ? 'red' : 'white';
+            const p2Color = legacyVariantStr.includes('4player') ? 'blue' : 'black';
             this.players = [
-                {name: player1OrPlayers, color: 'white'},
-                {name: player2OrGameId, color: 'black'}
+                {name: player1OrPlayers, color: p1Color},
+                {name: player2OrGameId, color: p2Color}
             ];
             this.gameId = gameIdOrTime;
             this.timeControlMinutes = timeControlOrGameOver || 10;
@@ -33,17 +36,19 @@ class ChessGame {
             this.startPos = startPosOrCooldown || 'random';
             this.cooldownSeconds = cooldownOrElos || 10;
             this.playerElos = {
-                'white': player1Elo,
-                'black': player2Elo
+                [p1Color]: player1Elo,
+                [p2Color]: player2Elo
             };
         }
 
-        // Setup legacy getters for backward compatibility
-        this.player1 = this.players.find(p => p.color === 'white')?.name;
-        this.player2 = this.players.find(p => p.color === 'black')?.name;
+        // Setup legacy getters for backward compatibility (with multi-player fallback)
+        this.player1 = this.players.find(p => p.color === 'white')?.name || this.players[0]?.name;
+        this.player2 = this.players.find(p => p.color === 'black')?.name || this.players[1]?.name;
         
         this.turnOrder = this.players.map(p => p.color);
         this.currentTurnIndex = 0;
+        this.eliminatedColors = new Set();
+        this._cleanedUp = false;
 
         this.startPosId = null; // Stores the specific 960 ID
         this.cooldowns = new Map(); // Kung Fu Chess cooldowns: "x,y" -> timestamp
@@ -112,8 +117,17 @@ class ChessGame {
                 case 'standard': this.variantStrategies.push(new Standard(this)); break;
             }
         }
-        if (this.variantStrategies.length === 0) {
-            this.variantStrategies.push(new Standard(this));
+        const hasLayoutStrategy = this.variantStrategies.some(s =>
+            s instanceof Standard ||
+            s instanceof Chess960 ||
+            s instanceof Atomic ||
+            s instanceof FourPlayer ||
+            s instanceof SixBySix ||
+            s instanceof FourByFour ||
+            s instanceof HexChess
+        );
+        if (!hasLayoutStrategy) {
+            this.variantStrategies.unshift(new Standard(this));
         }
 
         for (const strategy of this.variantStrategies) {
@@ -191,7 +205,14 @@ class ChessGame {
     }
 
     nextTurn() {
-        this.currentTurnIndex = (this.currentTurnIndex + 1) % this.players.length;
+        if (!this.players.length) return;
+        for (let i = 0; i < this.players.length; i++) {
+            this.currentTurnIndex = (this.currentTurnIndex + 1) % this.players.length;
+            const nextColor = this.turnOrder[this.currentTurnIndex];
+            if (!this.eliminatedColors || !this.eliminatedColors.has(nextColor)) {
+                break;
+            }
+        }
     }
 
     get960Position(id) {
@@ -283,11 +304,14 @@ class ChessGame {
                 // Use the player's persistent, already-warm engine.
                 // Mark it shared so cleanup() doesn't terminate it.
                 injectedEngine.resetForNewGame();
+                if (typeof injectedEngine.prepareForVariant === 'function') {
+                    injectedEngine.prepareForVariant(this.variant);
+                }
                 this.computerPlayers[color] = injectedEngine;
                 this.computerPlayers[`${color}IsShared`] = true;
                 console.log(`[PLAYER] ${color} using persistent engine (level ${level}) — already warm`);
             } else {
-                this.computerPlayers[color] = new ComputerPlayer(level);
+                this.computerPlayers[color] = new ComputerPlayer(level, this.variant);
                 this.computerPlayers[`${color}IsShared`] = false;
             }
             if (this.computerPlayers[color]) {
@@ -317,7 +341,7 @@ class ChessGame {
         // the first move. Stockfish initialises asynchronously, so calling
         // scheduleComputerMove() immediately can hit an unready worker and silently freeze.
         this._waitForComputersReady(() => {
-            if (!this.isGameOver) {
+            if (!this.isGameOver && !this._cleanedUp) {
                 this.scheduleComputerMove();
             }
         });
@@ -329,7 +353,8 @@ class ChessGame {
      * in getBestMove will handle it).
      */
     _waitForComputersReady(callback, attempts = 0) {
-        const MAX_ATTEMPTS = 30;  // 30 × 100 ms = 3 s max wait
+        if (this.isGameOver || this._cleanedUp) return;
+        const MAX_ATTEMPTS = 35;  // 35 × 100 ms = 3.5 s max wait
         const POLL_INTERVAL = 100;
 
         const allReady = this.players.every(p => !this.computerPlayers[p.color] || this.computerPlayers[p.color].isReady);
@@ -353,12 +378,15 @@ class ChessGame {
         const playerName = playerObj ? playerObj.name : (isWhite ? this.player1 : this.player2);
 
         if (!computer) return;
+        if (!this._kungFuLoopsStarted) this._kungFuLoopsStarted = new Set();
+        if (this._kungFuLoopsStarted.has(color)) return;
+        this._kungFuLoopsStarted.add(color);
 
         console.log(`[KungFu] Starting computer loop for ${color}`);
 
         const makeNextMove = () => {
-            if (this.isGameOver) {
-                console.log(`[KungFu] Game over, stopping ${color} loop`);
+            if (this.isGameOver || this._cleanedUp) {
+                console.log(`[KungFu] Game over or cleaned up, stopping ${color} loop`);
                 return;
             }
 
@@ -367,7 +395,7 @@ class ChessGame {
                 return;
             }
 
-            const hasCustomPiecesOrKings = this.variant && (this.variant.includes('secret') || this.variant.includes('fogofwar'));
+            const hasCustomPiecesOrKings = this.variant && (String(this.variant).includes('secret') || String(this.variant).includes('fogofwar'));
             const isUnsupportedEngineGeometry = this.board.width !== 8 || this.board.height !== 8 || this.board.isHex || this.players.length > 2 || hasCustomPiecesOrKings;
 
             // Quick analysis for Kung Fu - fixed 300ms since no personal clocks
@@ -398,7 +426,7 @@ class ChessGame {
             const fen = this.board.toFEN(isWhite);
 
             computer.getBestMove(fen, (result) => {
-                if (this.isGameOver) return;
+                if (this.isGameOver || this._cleanedUp) return;
 
                 const bestMove = result.move;
                 if (!bestMove) {
@@ -411,6 +439,8 @@ class ChessGame {
                 const fromRank = 8 - parseInt(bestMove[1]);
                 const toFile = bestMove.charCodeAt(2) - 97;
                 const toRank = 8 - parseInt(bestMove[3]);
+                const promoMap = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight' };
+                const promoPiece = bestMove.length >= 5 ? (promoMap[bestMove[4].toLowerCase()] || 'queen') : 'queen';
 
                 // Check if this piece is on cooldown
                 const key = `${fromFile},${fromRank}`;
@@ -437,7 +467,7 @@ class ChessGame {
                 }
 
                 // Make the move
-                const moveResult = this.makeMove(fromFile, fromRank, toFile, toRank, playerName);
+                const moveResult = this.makeMove(fromFile, fromRank, toFile, toRank, playerName, promoPiece);
 
                 if (moveResult.success) {
                     console.log(`[KungFu] ${color} moved ${bestMove}`);
@@ -451,8 +481,9 @@ class ChessGame {
             }, thinkTime, this.variant);
         };
 
-        // Start the loop with initial delay
-        const initialDelay = isWhite ? 500 : 800; // Stagger start times
+        // Start the loop with staggered initial delay per player index
+        const colorIdx = Math.max(0, this.turnOrder.indexOf(color));
+        const initialDelay = 500 + colorIdx * 300;
         setTimeout(makeNextMove, initialDelay);
     }
 
@@ -560,7 +591,7 @@ class ChessGame {
         game.capturedByBlack = data.capturedByBlack;
         game.whitePlayerType = data.whitePlayerType;
         game.blackPlayerType = data.blackPlayerType;
-        game.isComputerThinking = data.isComputerThinking || { white: false, black: false };
+        game.isComputerThinking = { white: false, black: false };
         game.isGameOver = data.isGameOver;
         game.winner = data.winner;
         game.termination = data.termination;
@@ -581,7 +612,7 @@ class ChessGame {
 
         // Restore any running computers
         if (!game.isGameOver) {
-            game.scheduleNextComputerMove();
+            game.startGame();
         }
 
         return game;
@@ -830,33 +861,47 @@ class ChessGame {
     }
 
     checkTimeout() {
-        if (this.isGameOver) return false;
+        if (this.isGameOver || this._cleanedUp) return false;
+        if (this.secretSetupPhase) return false;
+        if (this.variantStrategies.some(s => s.shouldToggleTurn && !s.shouldToggleTurn())) {
+            return false; // Real-time KungFu does not use per-turn clocks
+        }
 
         const now = Date.now();
         const timeSpent = now - this.lastMoveTime;
+        const activeColor = this.getCurrentColor();
+        const rem = this.timeRemaining[activeColor];
 
-        if (this.isWhiteTurn) {
-            if (this.whiteTimeRemaining - timeSpent <= 0) {
-                this.whiteTimeRemaining = 0;
-                this.isGameOver = true;
-                this.winner = this.player2; // Black wins
-                this.termination = 'timeout';
-                console.log('Server detected White timeout');
-                if (this.onGameOver) this.onGameOver({ winner: this.winner, reason: 'timeout' });
-                this.cleanup();
-                return true;
+        if (typeof rem === 'number' && rem - timeSpent <= 0) {
+            this.timeRemaining[activeColor] = 0;
+
+            if (this.players.length > 2) {
+                this.eliminatedColors.add(activeColor);
+                const activePlayers = this.players.filter(p => !this.eliminatedColors.has(p.color));
+                if (activePlayers.length <= 1) {
+                    this.isGameOver = true;
+                    this.winner = activePlayers[0] ? activePlayers[0].name : null;
+                    this.termination = 'timeout';
+                    console.log(`Server detected ${activeColor} timeout — ${this.winner} wins`);
+                    if (this.onGameOver) this.onGameOver({ winner: this.winner, reason: 'timeout' });
+                    this.cleanup();
+                    return true;
+                }
+                console.log(`Server detected ${activeColor} timeout — eliminated (${activePlayers.length} players remain)`);
+                this.nextTurn();
+                this.lastMoveTime = now;
+                this.scheduleComputerMove();
+                return false;
             }
-        } else {
-            if (this.blackTimeRemaining - timeSpent <= 0) {
-                this.blackTimeRemaining = 0;
-                this.isGameOver = true;
-                this.winner = this.player1; // White wins
-                this.termination = 'timeout';
-                console.log('Server detected Black timeout');
-                if (this.onGameOver) this.onGameOver({ winner: this.winner, reason: 'timeout' });
-                this.cleanup();
-                return true;
-            }
+
+            const otherPlayer = this.players.find(p => p.color !== activeColor);
+            this.isGameOver = true;
+            this.winner = otherPlayer ? otherPlayer.name : (activeColor === 'white' ? this.player2 : this.player1);
+            this.termination = 'timeout';
+            console.log(`Server detected ${activeColor} timeout`);
+            if (this.onGameOver) this.onGameOver({ winner: this.winner, reason: 'timeout' });
+            this.cleanup();
+            return true;
         }
         return false;
     }
@@ -1061,37 +1106,21 @@ class ChessGame {
         }
 
         // Add increment to the player who just moved
-        // Fix: Subtract time spent during the turn first
+        // Subtract time spent during the turn first
         const timeSpent = Date.now() - this.lastMoveTime;
+        const movingColor = piece ? piece.color : this.getCurrentColor();
+        const playerCount = Math.max(1, this.players.length);
 
-        if (this.isWhiteTurn) {
-            this.whiteTimeRemaining = Math.max(0, this.whiteTimeRemaining - timeSpent);
-            this.whiteTimeRemaining += this.incrementMs;
-
-            // Check for time stages (Classical controls)
-            const moveCount = Math.ceil(this.moveHistory.length / 2); // White moves correspond to odd history length (1->1, 3->2)
-            // Wait, if I just pushed the move, history length is 1. ceil(0.5) = 1. Correct.
+        if (typeof this.timeRemaining[movingColor] === 'number') {
+            this.timeRemaining[movingColor] = Math.max(0, this.timeRemaining[movingColor] - timeSpent) + this.incrementMs;
 
             if (this.timeStages && this.timeStages.length > 0) {
+                const moveCount = Math.ceil(this.moveHistory.length / playerCount);
                 const stage = this.timeStages.find(s => s.moves === moveCount);
-                if (stage) {
+                if (stage && this.moveHistory.length % playerCount === (this.turnOrder.indexOf(movingColor) + 1) % playerCount) {
                     const addedMs = stage.minutes * 60000;
-                    this.whiteTimeRemaining += addedMs;
-                    console.log(`[GAME] Added ${stage.minutes}m to White at move ${moveCount}`);
-                }
-            }
-        } else {
-            this.blackTimeRemaining = Math.max(0, this.blackTimeRemaining - timeSpent);
-            this.blackTimeRemaining += this.incrementMs;
-
-            const moveCount = this.moveHistory.length / 2; // Black moves correspond to even history length (2->1, 4->2)
-
-            if (this.timeStages && this.timeStages.length > 0) {
-                const stage = this.timeStages.find(s => s.moves === moveCount);
-                if (stage) {
-                    const addedMs = stage.minutes * 60000;
-                    this.blackTimeRemaining += addedMs;
-                    console.log(`[GAME] Added ${stage.minutes}m to Black at move ${moveCount}`);
+                    this.timeRemaining[movingColor] += addedMs;
+                    console.log(`[GAME] Added ${stage.minutes}m to ${movingColor} at move ${moveCount}`);
                 }
             }
         }
@@ -1175,7 +1204,7 @@ class ChessGame {
     }
 
     scheduleComputerMove(delayOverride = null, retryCount = 0) {
-        if (this.isGameOver) return;
+        if (this.isGameOver || this._cleanedUp) return;
 
         const colorName = this.getCurrentColor();
 
@@ -1226,13 +1255,12 @@ class ChessGame {
                     console.warn(`[COMPUTER] scheduleComputerMove ignored: ${colorName} is already thinking.`);
                     return;
                 }
-                if (!this.isComputerThinking) this.isComputerThinking = { white: false, black: false };
+                if (!this.isComputerThinking) this.isComputerThinking = {};
                 this.isComputerThinking[colorName] = true;
             }
 
             // Calculate delay
             let finalDelay = delayOverride;
-            let timeBudget = 100;
 
             if (finalDelay === null) {
                 // Let ComputerPlayer handle the timing logic (consistency check + delay)
@@ -1243,12 +1271,15 @@ class ChessGame {
             console.log(`[COMPUTER] Scheduling move for ${colorName} in ${finalDelay}ms`);
 
             setTimeout(() => {
-                if (this.isGameOver) return; // Game might have ended during delay
+                if (this.isGameOver || this._cleanedUp) return; // Game might have ended during delay
 
                 // Get actual remaining time for the computer to calculate thinking time
                 let currentTimeRemaining = this.timeRemaining[colorName] !== undefined
                     ? this.timeRemaining[colorName]
                     : (this.isWhiteTurn ? this.whiteTimeRemaining : this.blackTimeRemaining);
+                if (typeof currentTimeRemaining !== 'number' || isNaN(currentTimeRemaining)) {
+                    currentTimeRemaining = 60000;
+                }
 
                 // Also consider tournament time if available (use the smaller of the two)
                 if (this.getTournamentTimeRemaining) {
@@ -1261,10 +1292,7 @@ class ChessGame {
                 }
 
                 try {
-                    // For level -1 and 0, use the game's getLegalMoves directly instead of SimpleEngine
-                    // This ensures consistent move validation with the actual game state
-                    // EXCEPTION: Crazyhouse needs to use getCrazyhouseMove for drops!
-                    const hasCustomPiecesOrKings = this.variant && (this.variant.includes('secret') || this.variant.includes('fogofwar'));
+                    const hasCustomPiecesOrKings = this.variant && (String(this.variant).includes('secret') || String(this.variant).includes('fogofwar'));
                     const isUnsupportedEngineGeometry = this.board.width !== 8 || this.board.height !== 8 || this.board.isHex || this.players.length > 2 || hasCustomPiecesOrKings;
                     const isLowLevel = computer.level === -1 || computer.level === 0 || isUnsupportedEngineGeometry;
                     const isCrazyhouseLowLevel = isLowLevel && !isUnsupportedEngineGeometry && this.variantStrategies.some(s => s.supportsDrops && s.supportsDrops());
@@ -1275,39 +1303,45 @@ class ChessGame {
 
                         if (legalMoves.length === 0) {
                             console.error(`[COMPUTER] Level ${computer.level}: No legal moves found`);
-                            this.scheduleComputerMove(200 * Math.min(retryCount + 1, 10), retryCount + 1);
+                            if (this.isComputerThinking) this.isComputerThinking[colorName] = false;
                             return;
                         }
 
-                        // Pick a move: Level -1 = random, Level 0 = first (simple choice)
+                        // Pick a move: prefer captures for higher levels on custom geometry, random for -1/0
                         let selectedMove;
                         if (computer.level === -1) {
                             selectedMove = legalMoves[Math.floor(Math.random() * legalMoves.length)];
+                        } else if (computer.level > 0 || computer.level === -0.5) {
+                            const captures = legalMoves.filter(m => {
+                                const t = this.board.getPiece(m.endX, m.endY);
+                                return t && t !== 'invalid';
+                            });
+                            if (captures.length > 0 && Math.random() < 0.75) {
+                                selectedMove = captures[Math.floor(Math.random() * captures.length)];
+                            } else {
+                                selectedMove = legalMoves[Math.floor(Math.random() * legalMoves.length)];
+                            }
                         } else {
-                            // Level 0: shuffle then pick first for slight randomness
-                            const shuffled = legalMoves.sort(() => Math.random() - 0.5);
+                            const shuffled = [...legalMoves].sort(() => Math.random() - 0.5);
                             selectedMove = shuffled[0];
                         }
                         const bestMove = selectedMove.move;
 
-                        // Add artificial thinking delay.
-                        // Level -1 (random): proportional delay + 1s bonus, matching ComputerPlayer.js formula.
-                        // Level 0: proportional to remaining time to simulate a "slow" player.
+                        // Responsive thinking delay capped so long time controls never stall bots
+                        const divisor = this.variantStrategies.some(s => s.hasCooldowns && s.hasCooldowns()) ? 1000 : 250;
                         let thinkDelay;
                         if (computer.level === -1) {
-                            const divisor = this.variantStrategies.some(s => s.hasCooldowns && s.hasCooldowns()) ? 1000 : 250;
-                            thinkDelay = Math.max(100, Math.floor(currentTimeRemaining / divisor) * 2) + 1000;
+                            thinkDelay = Math.min(2000, Math.max(150, Math.floor(currentTimeRemaining / divisor) * 2) + 400);
                         } else {
-                            const divisor = this.variantStrategies.some(s => s.hasCooldowns && s.hasCooldowns()) ? 1000 : 250;
                             const consistencyTime = Math.max(50, Math.floor(currentTimeRemaining / divisor));
-                            thinkDelay = consistencyTime * 5;
+                            thinkDelay = Math.min(1500, Math.max(200, consistencyTime));
                         }
                         console.log(`[COMPUTER] Level ${computer.level}: Selected move ${bestMove}, thinking for ${thinkDelay}ms`);
 
                         setTimeout(() => {
-                            if (this.isGameOver) return;
+                            if (this.isGameOver || this._cleanedUp) return;
 
-                            // Bug 5 fix: Verify turn hasn't changed during delay
+                            // Verify turn hasn't changed during delay
                             if (this.getCurrentColor() !== colorName) {
                                 console.log(`[COMPUTER] Turn changed during think delay — aborting stale move`);
                                 if (this.isComputerThinking) this.isComputerThinking[colorName] = false;
@@ -1335,11 +1369,10 @@ class ChessGame {
                     // For other levels, use the standard computer.getBestMove flow
                     // OR for Crazyhouse, use getCrazyhouseMove which understands drops
                     const isCrazyhouse = this.variantStrategies.some(s => s.supportsDrops && s.supportsDrops());
-                    const reserve = isCrazyhouse ?
-                        (this.isWhiteTurn ? this.whiteReserve : this.blackReserve) : [];
+                    const reserve = isCrazyhouse ? (this.reserves[colorName] || []) : [];
 
                     const moveCallback = (result) => {
-                        if (this.isGameOver) return;
+                        if (this.isGameOver || this._cleanedUp) return;
 
                         try {
                             // Handle drop moves (Crazyhouse)
@@ -1363,12 +1396,12 @@ class ChessGame {
                             // Handle stockfish errors / no moves found
                             if (!bestMove || bestMove === '(none)') {
                                 console.error(`[COMPUTER] Engine returned ${bestMove ? '(none)' : 'null'} for ${colorName} - resetting engine and retrying...`);
-                                computer.init(); // Safely restart the engine process
+                                computer.init(computer.currentWorkerVariant || 'standard'); // Safely restart keeping worker type
                                 this.scheduleComputerMove(1000, retryCount + 1);
                                 return;
                             }
 
-                            // Bug 5 fix: Verify turn hasn't changed during engine thinking
+                            // Verify turn hasn't changed during engine thinking
                             if (this.getCurrentColor() !== colorName) {
                                 console.log(`[COMPUTER] Turn changed during engine thinking — aborting stale move`);
                                 if (this.isComputerThinking) this.isComputerThinking[colorName] = false;
@@ -1376,7 +1409,7 @@ class ChessGame {
                             }
 
                             // Decision logic (Resign/Draw) - only on first try to avoid spam loop
-                            if (retryCount === 0) {
+                            if (retryCount === 0 && this.players.length === 2) {
                                 const computerEval = isComputerWhite ? evaluation : -evaluation;
                                 const myElo = isComputerWhite ? (this.player1Elo || 1200) : (this.player2Elo || 1200);
                                 const oppElo = isComputerWhite ? (this.player2Elo || 1200) : (this.player1Elo || 1200);
@@ -1394,14 +1427,16 @@ class ChessGame {
                                 }
                             }
 
-                            // Parse and execute move
+                            // Parse and execute move (including optional 5th char promotion piece)
                             const fromFile = bestMove.charCodeAt(0) - 97;
                             const fromRank = 8 - parseInt(bestMove[1]);
                             const toFile = bestMove.charCodeAt(2) - 97;
                             const toRank = 8 - parseInt(bestMove[3]);
+                            const promoMap = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight' };
+                            const promoPiece = bestMove.length >= 5 ? (promoMap[bestMove[4].toLowerCase()] || 'queen') : 'queen';
 
                             const computerName = this.getCurrentPlayerName();
-                            const moveResult = this.makeMove(fromFile, fromRank, toFile, toRank, computerName);
+                            const moveResult = this.makeMove(fromFile, fromRank, toFile, toRank, computerName, promoPiece);
 
                             if (moveResult.success) {
                                 if (this.isComputerThinking) this.isComputerThinking[colorName] = false;
@@ -1413,7 +1448,6 @@ class ChessGame {
 
                         } catch (err) {
                             console.error('Error processing computer move:', err);
-                            // Bug 6 fix: Retry on catch instead of silently hanging
                             this.scheduleComputerMove(1000, retryCount + 1);
                         }
                     };
@@ -1425,12 +1459,9 @@ class ChessGame {
                     }
                 } catch (outerErr) {
                     console.error('[COMPUTER] Critical error in scheduleComputerMove:', outerErr);
-                    // Bug 6 fix: Retry on critical error instead of silently hanging
                     this.scheduleComputerMove(1000, retryCount + 1);
                 }
             }, finalDelay);
-        } else {
-            // console.log('[DEBUG_MOVE] Computer move scheduled but conditions not met');
         }
     }
 
@@ -1702,6 +1733,30 @@ class ChessGame {
             }
         }
 
+        // In Crazyhouse, a player may also have a legal drop from reserve (e.g. blocking check)
+        if (this.variantStrategies.some(s => s.supportsDrops && s.supportsDrops())) {
+            const reserve = this.reserves[targetColor];
+            if (reserve && reserve.length > 0) {
+                const uniqueTypes = [...new Set(reserve)];
+                for (const pieceType of uniqueTypes) {
+                    const testPiece = new Piece(targetColor, pieceType);
+                    for (let y = 0; y < height; y++) {
+                        if (pieceType === 'pawn' && (y === 0 || y === height - 1)) continue;
+                        for (let x = 0; x < width; x++) {
+                            if (this.board.getPiece(x, y) !== null) continue;
+                            this.board.grid[x][y] = testPiece;
+                            let inCheck = false;
+                            if (this.variantStrategies.every(s => !s.isKingSafetyEnforced || s.isKingSafetyEnforced())) {
+                                inCheck = this.isKingInCheck(targetColor);
+                            }
+                            this.board.grid[x][y] = null;
+                            if (!inCheck) return true;
+                        }
+                    }
+                }
+            }
+        }
+
         return false; // No legal moves found
     }
 
@@ -1839,32 +1894,36 @@ class ChessGame {
     }
 
     getState(playerName = null) {
-        // Update time for current player to be accurate for client
-        let currentWhiteTime = this.whiteTimeRemaining;
-        let currentBlackTime = this.blackTimeRemaining;
+        const isTurnBased = !this.variantStrategies.some(s => s.shouldToggleTurn && !s.shouldToggleTurn());
+        const activeColor = this.getCurrentColor();
+        const timeSpent = (!this.isGameOver && !this.secretSetupPhase && isTurnBased) ? (Date.now() - this.lastMoveTime) : 0;
 
-        if (!this.isGameOver) {
-            const timeSpent = Date.now() - this.lastMoveTime;
-            if (this.isWhiteTurn) {
-                currentWhiteTime -= timeSpent;
-            } else {
-                currentBlackTime -= timeSpent;
-            }
+        const currentTimes = {};
+        for (const p of this.players) {
+            const base = typeof this.timeRemaining[p.color] === 'number' ? this.timeRemaining[p.color] : this.timeControlMs;
+            currentTimes[p.color] = Math.max(0, p.color === activeColor ? base - timeSpent : base);
         }
+
+        const currentWhiteTime = currentTimes['white'] !== undefined ? currentTimes['white'] : (currentTimes[this.players[0]?.color] ?? 0);
+        const currentBlackTime = currentTimes['black'] !== undefined ? currentTimes['black'] : (currentTimes[this.players[1]?.color] ?? 0);
 
         let payload = {
             gameId: this.gameId,
             player1: this.player1,
             player2: this.player2,
             players: this.players,
+            playerTypes: { ...this.playerTypes },
+            eliminatedColors: Array.from(this.eliminatedColors || []),
             board: this.board.toJSON(),
             isWhiteTurn: this.isWhiteTurn,
+            currentColor: activeColor,
             currentPlayer: this.getCurrentPlayer(),
             isGameOver: this.isGameOver,
             winner: this.winner,
             termination: this.termination,
             duration: this.getDuration(),
             moveHistory: this.moveHistory,
+            timeRemaining: currentTimes,
             whiteTimeRemaining: Math.max(0, currentWhiteTime),
             blackTimeRemaining: Math.max(0, currentBlackTime),
             timeControl: this.timeControlMs / 60000,
@@ -1872,24 +1931,30 @@ class ChessGame {
             drawOfferedBy: this.drawOfferedBy,
             whitePlayerType: this.whitePlayerType,
             blackPlayerType: this.blackPlayerType,
-            capturedByWhite: this.capturedByWhite,
-            capturedByBlack: this.capturedByBlack,
+            capturedByWhite: this.capturedByWhite || [],
+            capturedByBlack: this.capturedByBlack || [],
+            capturedPieces: this.capturedPieces,
             variant: this.variant,
             startPosId: this.startPosId,
             cooldowns: Object.fromEntries(this.cooldowns),
             cooldownMs: this.cooldownMs,
             // Crazyhouse reserves
-            whiteReserve: this.whiteReserve,
-            blackReserve: this.blackReserve,
+            whiteReserve: this.whiteReserve || [],
+            blackReserve: this.blackReserve || [],
+            reserves: this.reserves,
             player1Elo: this.player1Elo,
             player2Elo: this.player2Elo,
+            playerElos: this.playerElos,
             evaluation: this.evaluation || 0
         };
 
         let playerColor = null;
         if (playerName) {
-            const playerObj = this.players.find(p => p.name === playerName);
-            if (playerObj) playerColor = playerObj.color;
+            const playerObj = this.players.find(p => p.name && p.name.toLowerCase() === String(playerName).toLowerCase());
+            // Never grant private vision for a CPU player's slot to an HTTP requester
+            if (playerObj && this.playerTypes[playerObj.color] !== 'computer') {
+                playerColor = playerObj.color;
+            }
         }
 
         for (const strategy of this.variantStrategies) {
@@ -1938,8 +2003,31 @@ class ChessGame {
         if (this.isGameOver) {
             return { success: false, error: 'Game is already over' };
         }
+        if (this.players.length > 2) {
+            this.eliminatedColors.add(color);
+            const activePlayers = this.players.filter(p => !this.eliminatedColors.has(p.color));
+            if (activePlayers.length <= 1) {
+                this.isGameOver = true;
+                this.winner = activePlayers[0] ? activePlayers[0].name : null;
+                this.termination = 'resignation';
+                console.log(`${color} resigned. Winner: ${this.winner}`);
+                if (this.onGameOver) {
+                    this.onGameOver({ winner: this.winner, reason: 'resignation' });
+                }
+                this.cleanup();
+                return { success: true };
+            }
+            console.log(`${color} resigned and is eliminated (${activePlayers.length} players remain)`);
+            if (this.getCurrentColor() === color) {
+                this.nextTurn();
+                this.lastMoveTime = Date.now();
+                this.scheduleComputerMove();
+            }
+            return { success: true, eliminated: color };
+        }
+        const otherPlayer = this.players.find(p => p.color !== color);
         this.isGameOver = true;
-        this.winner = color === 'white' ? this.player2 : this.player1;
+        this.winner = otherPlayer ? otherPlayer.name : (color === 'white' ? this.player2 : this.player1);
         this.termination = 'resignation';
         console.log(`${color} resigned. Winner: ${this.winner}`);
         if (this.onGameOver) {
@@ -1950,6 +2038,7 @@ class ChessGame {
     }
 
     cleanup() {
+        this._cleanedUp = true;
         for (const color of Object.keys(this.computerPlayers)) {
             if (color.endsWith('IsShared')) continue;
             const comp = this.computerPlayers[color];

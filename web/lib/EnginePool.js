@@ -23,36 +23,48 @@ class EngineWorker {
         this.isBusy = true; // Mark busy until ready
         this.evalCount = 0;
         this.isReady = false;
+        this.currentUciVariant = null;
+        this.currentChess960 = null;
 
         this.worker.on('message', (msg) => {
             if (msg.type === 'ready') {
-                this.isReady = true;
-                this.isBusy = false;
-                console.log(`[ENGINE_POOL] Worker ${path.basename(this.workerPath)} is ready`);
+                this.worker.postMessage('uci');
             }
-            if (msg.type === 'stockfish' && this.currentTask) {
-                const text = msg.data;
-                console.log(`[ENGINE_${path.basename(this.workerPath)}] ${text}`);
-                if (text.startsWith('info') && text.includes('score cp')) {
-                    const match = text.match(/score cp (-?\d+)/);
-                    if (match) this.currentTask.lastScore = parseInt(match[1]);
-                }
-                if (text.startsWith('info') && text.includes('score mate')) {
-                    const match = text.match(/score mate (-?\d+)/);
-                    if (match) {
-                        this.currentTask.lastScore = parseInt(match[1]) > 0 ? 10000 : -10000;
+            if (msg.type === 'stockfish') {
+                const text = typeof msg.data === 'string' ? msg.data.trim() : '';
+                if (!this.isReady) {
+                    if (text === 'uciok') {
+                        this.worker.postMessage('setoption name Hash value 16');
+                        this.worker.postMessage('isready');
+                    } else if (text === 'readyok') {
+                        this.isReady = true;
+                        this.isBusy = false;
+                        console.log(`[ENGINE_POOL] Worker ${path.basename(this.workerPath)} is ready`);
                     }
+                    return;
                 }
-                if (text.startsWith('bestmove')) {
-                    if (this.currentTask.timeout) clearTimeout(this.currentTask.timeout);
-                    this.currentTask.resolve(this.currentTask.lastScore || 0);
-                    this.currentTask = null;
-                    this.isBusy = false;
-                    this.evalCount++;
-                    
-                    if (this.evalCount > 500) {
-                        console.log(`[ENGINE_POOL] Recycling worker ${path.basename(this.workerPath)} after 500 evals`);
-                        this.init(); // Recycle worker to prevent memory leaks
+                if (this.currentTask) {
+                    if (text.startsWith('info') && text.includes('score cp')) {
+                        const match = text.match(/score cp (-?\d+)/);
+                        if (match) this.currentTask.lastScore = parseInt(match[1]);
+                    }
+                    if (text.startsWith('info') && text.includes('score mate')) {
+                        const match = text.match(/score mate (-?\d+)/);
+                        if (match) {
+                            this.currentTask.lastScore = parseInt(match[1]) > 0 ? 10000 : -10000;
+                        }
+                    }
+                    if (text.startsWith('bestmove')) {
+                        if (this.currentTask.timeout) clearTimeout(this.currentTask.timeout);
+                        this.currentTask.resolve(this.currentTask.lastScore || 0);
+                        this.currentTask = null;
+                        this.isBusy = false;
+                        this.evalCount++;
+                        
+                        if (this.evalCount > 500) {
+                            console.log(`[ENGINE_POOL] Recycling worker ${path.basename(this.workerPath)} after 500 evals`);
+                            this.init(); // Recycle worker to prevent memory leaks
+                        }
                     }
                 }
             }
@@ -73,27 +85,40 @@ class EngineWorker {
             this.isBusy = true;
             this.currentTask = { resolve, reject, lastScore: 0, timeout: null };
             
-            // Timeout safeguard (5000ms max to allow for initial NNUE load)
+            // Timeout safeguard (8000ms max to allow for initial NNUE load)
             this.currentTask.timeout = setTimeout(() => {
                 console.warn(`[ENGINE_POOL] Worker timeout on FEN: ${fen}`);
                 this.currentTask.reject(new Error('Engine timeout'));
                 this.currentTask = null;
                 this.init(); // Restart hung worker
-            }, 5000);
+            }, 8000);
 
-            // Send commands
-            this.worker.postMessage('uci');
-            this.worker.postMessage('isready');
-            if (uciVariant === 'chess960') {
-                this.worker.postMessage('setoption name UCI_Chess960 value true');
-                this.worker.postMessage('setoption name UCI_Variant value chess');
-            } else {
-                this.worker.postMessage('setoption name UCI_Chess960 value false');
-                this.worker.postMessage(`setoption name UCI_Variant value ${uciVariant}`);
+            const want960 = uciVariant === 'chess960';
+            const actualVariant = want960 ? 'chess' : uciVariant;
+            if (this.currentChess960 !== want960) {
+                this.worker.postMessage(`setoption name UCI_Chess960 value ${want960 ? 'true' : 'false'}`);
+                this.currentChess960 = want960;
+            }
+            if (this.currentUciVariant !== actualVariant) {
+                this.worker.postMessage(`setoption name UCI_Variant value ${actualVariant}`);
+                this.currentUciVariant = actualVariant;
             }
             this.worker.postMessage(`position fen ${fen}`);
             this.worker.postMessage('go depth 4'); // Fast, shallow search for Eval Bar
         });
+    }
+
+    terminate() {
+        if (this.currentTask && this.currentTask.timeout) {
+            clearTimeout(this.currentTask.timeout);
+            this.currentTask = null;
+        }
+        if (this.worker) {
+            try { this.worker.terminate(); } catch (e) {}
+            this.worker = null;
+        }
+        this.isReady = false;
+        this.isBusy = false;
     }
 }
 
@@ -112,11 +137,14 @@ class EnginePool {
             'crazyhouse': []
         };
         
-        setInterval(() => this.processQueues(), 50);
+        this.queueInterval = setInterval(() => this.processQueues(), 50);
+        if (this.queueInterval.unref) this.queueInterval.unref();
         console.log('[ENGINE_POOL] Initialized with 1 Standard and 1 Fairy worker');
     }
 
     getUciVariant(variant) {
+        if (!variant) return 'chess';
+        const parts = String(variant).split(',').map(v => v.trim());
         const variantMap = {
             'standard': 'chess',
             'freestyle': 'chess960',
@@ -131,10 +159,40 @@ class EnginePool {
             'kungfu': 'chess',
             'crazyhouse': 'crazyhouse'
         };
-        return variantMap[variant] || 'chess';
+        for (const p of parts) {
+            if (variantMap[p] && variantMap[p] !== 'chess') {
+                return variantMap[p];
+            }
+        }
+        return 'chess';
+    }
+
+    shutdown() {
+        if (this.queueInterval) {
+            clearInterval(this.queueInterval);
+            this.queueInterval = null;
+        }
+        for (const poolType of Object.keys(this.pools)) {
+            for (const w of this.pools[poolType]) {
+                w.terminate();
+            }
+        }
     }
 
     evaluate(fen, variant) {
+        const vStr = String(variant || 'standard');
+        if (
+            !fen ||
+            fen.includes('~') ||
+            vStr.includes('4player') ||
+            vStr.includes('6x6') ||
+            vStr.includes('4x4') ||
+            vStr.includes('hex') ||
+            vStr.includes('secret') ||
+            vStr.includes('fogofwar')
+        ) {
+            return Promise.resolve(0);
+        }
         return new Promise((resolve, reject) => {
             const uciVariant = this.getUciVariant(variant);
             const poolType = ['chess', 'chess960'].includes(uciVariant) ? 'standard' : 'crazyhouse';

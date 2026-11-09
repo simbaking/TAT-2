@@ -44,12 +44,17 @@
             </div>
         </header>
 
+        <div id="spectator-banner" class="info-card" style="display: none; margin-bottom: 1rem; padding: 0.6rem 1rem; background: rgba(59, 130, 246, 0.18); border: 1px solid #3b82f6; text-align: center; font-weight: 600; color: var(--text);">
+            👁️ Spectating Mode — View Only (You can watch live and browse move history, but cannot affect the game)
+        </div>
+
         <div class="game-layout">
             <!-- Desktop Sidebar (hidden on mobile) -->
             <aside class="game-info desktop-sidebar">
                 <div class="info-card">
                     <h2>Players <span id="game-variant-badge"></span></h2>
-                    <div class="game-info">
+                    <div id="multiplayer-list" style="display: none; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem;"></div>
+                    <div class="game-info" id="two-player-info">
                         <div class="player black-player">
                             <div class="player-details">
                                 <span id="black-player-name">Player 2</span>
@@ -133,6 +138,16 @@
                     <span id="mobile-material-advantage" class="material-advantage">Equal</span>
                 </div>
 
+                <!-- Secret Chess Setup Card -->
+                <div id="secret-setup-card" class="info-card" style="display: none; margin-bottom: 10px; border: 2px solid var(--accent); width: 100%; max-width: 640px;">
+                    <h3 style="margin: 0 0 0.4rem 0;">🔒 Secret Chess Setup</h3>
+                    <p id="secret-setup-status" style="margin: 0 0 0.6rem 0; font-size: 0.9rem;">Click your pawns to assign secret roles before play begins, or click Auto-Assign.</p>
+                    <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                        <button type="button" id="secret-auto-btn" class="btn btn-secondary" style="padding: 6px 12px;">🎲 Auto-Assign &amp; Start</button>
+                        <button type="button" id="secret-confirm-btn" class="btn btn-primary" style="padding: 6px 12px;">✓ Confirm Secret Setup</button>
+                    </div>
+                </div>
+
                 <!-- The Chessboard -->
                 <div class="board-container" style="display: flex; flex-direction: row; align-items: stretch; gap: 10px;">
                     <div id="eval-bar-container" class="eval-bar-container">
@@ -214,8 +229,9 @@
         </div>
     </div>
 
-    <script src="canvasRenderer.js"></script>
-    <script src="game.js?v=2"></script>
+    <script src="canvasRenderer.js?v=3"></script>
+    <script src="hexRenderer.js?v=3"></script>
+    <script src="game.js?v=3"></script>
     <script>
         function toggleReportMenu(e) {
             if (e) e.stopPropagation();

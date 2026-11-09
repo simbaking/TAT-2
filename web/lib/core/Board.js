@@ -218,9 +218,28 @@ class Board {
         }
     }
 
+    shouldPromotePawn(piece, endX, endY) {
+        if (this.isHex) {
+            const q = endX - 5;
+            const r = endY - 5;
+            const s = -q - r;
+            if (piece.color === 'white') return r === -5 || s === 5;
+            if (piece.color === 'black') {
+                return this.is3Player ? (q === 5 || s === -5) : (r === 5 || s === -5);
+            }
+            if (piece.color === 'red') return q === -5 || r === 5;
+            return false;
+        }
+        if (piece.color === 'yellow') return endX === this.width - 1;
+        if (piece.color === 'green') return endX === 0;
+        if (piece.color === 'red') return endY === this.height - 1;
+        if (piece.color === 'blue') return endY === 0;
+        return (piece.isWhite && endY === 0) || (!piece.isWhite && endY === this.height - 1);
+    }
+
     movePiece(startX, startY, endX, endY, promotionPiece = 'queen') {
         const piece = this.getPiece(startX, startY);
-        if (!piece) return { success: false, message: 'No piece at start position' };
+        if (!piece || piece === 'invalid') return { success: false, message: 'No piece at start position' };
 
         if (!piece.isValidMove(this, startX, startY, endX, endY)) {
             return { success: false, message: 'Invalid move' };
@@ -232,14 +251,15 @@ class Board {
 
         // Pawn Promotion
         if (piece.type === 'pawn') {
-            if ((piece.isWhite && endY === 0) || (!piece.isWhite && endY === 7)) {
-                piece.type = promotionPiece;
+            if (this.shouldPromotePawn(piece, endX, endY)) {
+                piece.type = promotionPiece || 'queen';
                 piece.wasPromoted = true; // Track for Crazyhouse (reverts to pawn when captured)
             }
         } else if (piece.type === 'queen_elizabeth') {
-            if ((piece.isWhite && endY === 0) || (!piece.isWhite && endY === 7)) {
+            if (this.shouldPromotePawn(piece, endX, endY)) {
                 piece.type = 'king';
                 piece.wasPromoted = true;
+                piece.secretRevealed = true;
             }
         }
 
@@ -247,7 +267,8 @@ class Board {
             success: true,
             captured: capturedPiece ? {
                 type: capturedPiece.type,
-                isWhite: capturedPiece.isWhite
+                isWhite: capturedPiece.isWhite,
+                color: capturedPiece.color
             } : null
         };
     }
@@ -287,14 +308,20 @@ class Board {
 
     toJSON() {
         return this.grid.map(row => row.map(piece => {
+            if (piece === 'invalid') return 'invalid';
             if (!piece) return null;
-            return {
+            const serialized = {
                 type: piece.type,
                 isWhite: piece.isWhite,
                 color: piece.color,
                 symbol: piece.getSymbol(),
                 unicode: piece.getUnicode()
             };
+            if (piece.frozen) serialized.frozen = true;
+            if (piece.isSecret) serialized.isSecret = true;
+            if (piece.secretRevealed) serialized.secretRevealed = true;
+            if (piece.wasPromoted) serialized.wasPromoted = true;
+            return serialized;
         }));
     }
 
@@ -304,12 +331,20 @@ class Board {
         const width = data.length;
         const height = data[0].length;
         const board = new Board(width, height);
+        if (width === 11 && height === 11 && data[0] && data[0][0] === 'invalid') {
+            board.isHex = true;
+        }
         
         board.grid = data.map(row => row.map(pieceData => {
             if (pieceData === 'invalid') return 'invalid';
             if (!pieceData) return null;
             const color = pieceData.color || (pieceData.isWhite ? 'white' : 'black');
-            return new Piece(color, pieceData.type);
+            const p = new Piece(color, pieceData.type);
+            if (pieceData.frozen) p.frozen = true;
+            if (pieceData.isSecret) p.isSecret = true;
+            if (pieceData.secretRevealed) p.secretRevealed = true;
+            if (pieceData.wasPromoted) p.wasPromoted = true;
+            return p;
         }));
         return board;
     }

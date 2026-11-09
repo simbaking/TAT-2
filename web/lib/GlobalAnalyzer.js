@@ -93,62 +93,68 @@ const PST = {
  * y=0 is black's back rank (rank 8), y=7 is white's back rank (rank 1).
  */
 function evaluateBoard(board, variant) {
+    if (!board || !board.grid) return 0;
     let score = 0;
     let whiteKing = null;
     let blackKing = null;
+    const width = board.width || 8;
+    const height = board.height || 8;
+    const vStr = String(variant || 'standard');
 
-    for (let y = 0; y < 8; y++) {
-        for (let x = 0; x < 8; x++) {
-            const piece = board.grid[x][y];
-            if (!piece) continue;
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const piece = board.grid[x] && board.grid[x][y];
+            if (!piece || piece === 'invalid') continue;
 
-            if (piece.type === 'king') {
+            // Do not leak hidden Secret Chess roles through the evaluation bar
+            const effectiveType = (piece.isSecret && !piece.secretRevealed) ? 'pawn' : piece.type;
+
+            if (effectiveType === 'king') {
                 if (piece.isWhite) whiteKing = { x, y };
-                else blackKing = { x, y };
+                else if (piece.color === 'black') blackKing = { x, y };
             }
 
-            const material = PIECE_VALUES[piece.type] || 0;
-            const pst = PST[piece.type];
+            const material = PIECE_VALUES[effectiveType] || 0;
+            const pst = (width === 8 && height === 8) ? PST[effectiveType] : null;
             let positional = 0;
             
-            if (variant === 'kingofthehill' && piece.type === 'king') {
+            if (vStr.includes('kingofthehill') && effectiveType === 'king') {
                 // Skip standard defensive PST for king in KOTH
                 positional = 0;
             } else if (pst) {
-                // PST uses index 0 = Opponent's back rank, index 7 = Home back rank
-                // White's home is y=7, so y maps to tableY directly
-                // Black's home is y=0, so y maps to 7-y
                 const tableY = piece.isWhite ? y : (7 - y);
-                positional = pst[tableY][x];
+                positional = pst[tableY][x] || 0;
             }
 
             const pieceScore = material + positional;
-            score += piece.isWhite ? pieceScore : -pieceScore;
+            if (piece.color === 'white') score += pieceScore;
+            else if (piece.color === 'black') score -= pieceScore;
         }
     }
 
-    // Variant adjustments
-    if (variant === 'atomic') {
-        if (!whiteKing) return -30000;
-        if (!blackKing) return  30000;
-    }
-    if (variant === 'kingofthehill') {
-        if (whiteKing && (whiteKing.x === 3 || whiteKing.x === 4) && (whiteKing.y === 3 || whiteKing.y === 4)) return  30000;
-        if (blackKing && (blackKing.x === 3 || blackKing.x === 4) && (blackKing.y === 3 || blackKing.y === 4)) return -30000;
-        
-        // Reward king proximity to the center
-        const getCenterDist = (king) => {
-            if (!king) return 10;
-            const dx = Math.min(Math.abs(king.x - 3), Math.abs(king.x - 4));
-            const dy = Math.min(Math.abs(king.y - 3), Math.abs(king.y - 4));
-            return Math.max(dx, dy); // Chebyshev distance
-        };
-        const wDist = getCenterDist(whiteKing);
-        const bDist = getCenterDist(blackKing);
-        
-        const kothScoreMap = {0: 30000, 1: 500, 2: 200, 3: 50, 4: 0};
-        score += (kothScoreMap[wDist] || 0);
-        score -= (kothScoreMap[bDist] || 0);
+    // Variant adjustments (2-player 8x8)
+    if (width === 8 && height === 8) {
+        if (vStr.includes('atomic')) {
+            if (!whiteKing) return -30000;
+            if (!blackKing) return  30000;
+        }
+        if (vStr.includes('kingofthehill')) {
+            if (whiteKing && (whiteKing.x === 3 || whiteKing.x === 4) && (whiteKing.y === 3 || whiteKing.y === 4)) return  30000;
+            if (blackKing && (blackKing.x === 3 || blackKing.x === 4) && (blackKing.y === 3 || blackKing.y === 4)) return -30000;
+            
+            const getCenterDist = (king) => {
+                if (!king) return 10;
+                const dx = Math.min(Math.abs(king.x - 3), Math.abs(king.x - 4));
+                const dy = Math.min(Math.abs(king.y - 3), Math.abs(king.y - 4));
+                return Math.max(dx, dy);
+            };
+            const wDist = getCenterDist(whiteKing);
+            const bDist = getCenterDist(blackKing);
+            
+            const kothScoreMap = {0: 30000, 1: 500, 2: 200, 3: 50, 4: 0};
+            score += (kothScoreMap[wDist] || 0);
+            score -= (kothScoreMap[bDist] || 0);
+        }
     }
 
     return score;
@@ -159,8 +165,7 @@ class GlobalAnalyzer {
         this.activeGames = null;
         this._interval = null;
         this.pendingEvals = new Set();
-        this.enginePool = require('./EnginePool');
-        console.log('[GLOBAL_ANALYZER] Initialized with EnginePool');
+        console.log('[GLOBAL_ANALYZER] Initialized');
     }
 
     setGamesMap(gamesMap) {
@@ -171,7 +176,7 @@ class GlobalAnalyzer {
     startLoop() {
         if (this._interval) clearInterval(this._interval);
 
-        // Run loop every 500ms to avoid overwhelming the EnginePool
+        // Run loop every 500ms
         this._interval = setInterval(() => {
             if (!this.activeGames) return;
             for (const [gameId, game] of this.activeGames.entries()) {
@@ -186,6 +191,7 @@ class GlobalAnalyzer {
                 }
             }
         }, 500);
+        if (this._interval.unref) this._interval.unref();
     }
 }
 

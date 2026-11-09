@@ -117,9 +117,21 @@ window.updateBoardCanvas = function(customBoard = null, customLastMove = undefin
             }
 
             // King of the Hill center
-            if (gameState.variant === 'kingofthehill' && (logicalX === 3 || logicalX === 4) && (logicalY === 3 || logicalY === 4)) {
+            if (String(gameState.variant || '').includes('kingofthehill') && (logicalX === 3 || logicalX === 4) && (logicalY === 3 || logicalY === 4)) {
                 ctx.fillStyle = kothCenterColor;
                 ctx.fillRect(renderX * squareSize, renderY * squareSize, squareSize, squareSize);
+            }
+
+            // Staged Secret Chess setup highlight
+            const stagedSecret = (typeof window.getStagedSecretAt === 'function') ? window.getStagedSecretAt(logicalX, logicalY) : null;
+            if (stagedSecret) {
+                ctx.fillStyle = 'rgba(147, 51, 234, 0.45)';
+                if (isHex) {
+                    const h = window.getHexPixel(logicalX - 5, logicalY - 5);
+                    window.drawHexPolygon(ctx, h.x, h.y, 'rgba(147, 51, 234, 0.45)');
+                } else {
+                    ctx.fillRect(renderX * squareSize, renderY * squareSize, squareSize, squareSize);
+                }
             }
 
             // Last move highlight
@@ -167,7 +179,8 @@ window.updateBoardCanvas = function(customBoard = null, customLastMove = undefin
             // Pieces
             if (piece && piece !== 'invalid' && !(draggingPiece && draggingPiece.originX === logicalX && draggingPiece.originY === logicalY)) {
                 const color = piece.color || (piece.isWhite ? 'white' : 'black');
-                const img = pieceImages[`${color}-${piece.type}`];
+                const renderType = piece.type === 'queen_elizabeth' ? 'pawn' : piece.type;
+                const img = pieceImages[`${color}-${renderType}`];
                 if (img) {
                     if (isHex) {
                         const h = window.getHexPixel(logicalX - 5, logicalY - 5);
@@ -175,6 +188,22 @@ window.updateBoardCanvas = function(customBoard = null, customLastMove = undefin
                     } else {
                         ctx.drawImage(img, renderX * squareSize, renderY * squareSize, squareSize, squareSize);
                     }
+                }
+
+                // Draw badge for staged secret pawns or own secret pieces
+                const badgeLabel = stagedSecret
+                    ? (stagedSecret.type === 'queen' ? '★Q' : stagedSecret.type === 'king' ? '★K' : '★E')
+                    : (piece.isSecret && !piece.secretRevealed ? '🔒' : (piece.frozen ? '❄️' : null));
+                if (badgeLabel) {
+                    ctx.save();
+                    ctx.font = 'bold 13px sans-serif';
+                    ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+                    const bx = isHex ? window.getHexPixel(logicalX - 5, logicalY - 5).x + 6 : renderX * squareSize + squareSize - 26;
+                    const by = isHex ? window.getHexPixel(logicalX - 5, logicalY - 5).y - 16 : renderY * squareSize + 4;
+                    ctx.fillRect(bx, by, 24, 16);
+                    ctx.fillStyle = '#fff';
+                    ctx.fillText(badgeLabel, bx + 2, by + 13);
+                    ctx.restore();
                 }
             }
 
@@ -209,6 +238,8 @@ let dragY = 0;
 if (canvas) {
     canvas.addEventListener('mousedown', (e) => {
         if (typeof gameState === 'undefined' || !gameState || gameState.isGameOver) return;
+        if (typeof window.isSpectatorMode === 'function' && window.isSpectatorMode()) return;
+
         const rect = canvas.getBoundingClientRect();
         // Scale mouse coords in case canvas uses CSS scaling
         const scaleX = canvas.width / rect.width;
@@ -233,14 +264,21 @@ if (canvas) {
         }
 
         const piece = gameState.board[logicalX] && gameState.board[logicalX][logicalY];
-        if (piece) {
+        if (piece === 'invalid') return;
+
+        const canDragPiece = piece &&
+            !(gameState.secretSetupPhase && !gameState.setupComplete) &&
+            (typeof window.canInteractWithPiece !== 'function' || window.canInteractWithPiece(piece, logicalX, logicalY));
+
+        if (canDragPiece) {
             isDragging = true;
-            const color = piece.isWhite ? 'white' : 'black';
+            const color = piece.color || (piece.isWhite ? 'white' : 'black');
+            const renderType = piece.type === 'queen_elizabeth' ? 'pawn' : piece.type;
             draggingPiece = {
                 originX: logicalX,
                 originY: logicalY,
                 piece: piece,
-                img: pieceImages[`${color}-${piece.type}`]
+                img: pieceImages[`${color}-${renderType}`]
             };
             dragX = mouseX;
             dragY = mouseY;

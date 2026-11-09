@@ -1,10 +1,12 @@
 const BaseVariant = require('./BaseVariant');
+const Piece = require('../core/Piece');
 
 class SecretChess extends BaseVariant {
     constructor(game) {
         super(game);
-        this.secretPieces = {}; // { playerColor: { x, y, type } }
+        this.secretPieces = {}; // { playerColor: [{ x, y, type }] }
         this.setupComplete = {};
+        this._pendingReveal = false;
     }
 
     setupBoard() {
@@ -22,7 +24,7 @@ class SecretChess extends BaseVariant {
         for (let x = 0; x < this.game.board.width; x++) {
             for (let y = 0; y < this.game.board.height; y++) {
                 const piece = this.game.board.getPiece(x, y);
-                if (piece && piece.color === color && piece.type === 'pawn') {
+                if (piece && piece !== 'invalid' && piece.color === color && piece.type === 'pawn') {
                     pawns.push({ x, y });
                 }
             }
@@ -60,90 +62,133 @@ class SecretChess extends BaseVariant {
 
     validateMove(fromFile, fromRank, toFile, toRank, color) {
         if (this.game.secretSetupPhase) return 'Setup phase in progress';
+
+        this._pendingReveal = false;
+        const piece = this.game.board.getPiece(fromFile, fromRank);
+        if (piece && piece !== 'invalid' && piece.isSecret && !piece.secretRevealed) {
+            const tempPawn = new Piece(color, 'pawn');
+            const couldPawnMove = tempPawn.isValidMove(this.game.board, fromFile, fromRank, toFile, toRank);
+            if (!couldPawnMove) {
+                this._pendingReveal = true;
+            }
+        }
         return null;
+    }
+
+    onMoveSuccess(fromFile, fromRank, toFile, toRank, color) {
+        if (this._pendingReveal) {
+            const movedPiece = this.game.board.getPiece(toFile, toRank);
+            if (movedPiece && movedPiece !== 'invalid' && movedPiece.isSecret) {
+                movedPiece.secretRevealed = true;
+            }
+            this._pendingReveal = false;
+        }
     }
 
     modifyGameStatePayload(payload, playerColor) {
         payload.secretSetupPhase = this.game.secretSetupPhase;
-        if (this.game.secretSetupPhase) {
-            payload.setupComplete = this.setupComplete[playerColor];
-        }
+        payload.secretOptions = this.game.secretOptions || { queens: 2, kings: 1, elizabeths: 0 };
+        payload.setupComplete = playerColor ? !!this.setupComplete[playerColor] : false;
 
-        // Hide opponent's secret pieces (they should appear as pawns)
-        // Wait, the board is already sent. We need to iterate over the board and disguise them.
         const newBoard = JSON.parse(JSON.stringify(payload.board));
-        
-        for (const [color, secrets] of Object.entries(this.secretPieces)) {
-            if (color === playerColor) continue; // You can see your own secret pieces
-            
-            for (const secret of secrets) {
-                const piece = newBoard[secret.x][secret.y];
-                if (piece) {
-                    piece.type = 'pawn'; // Disguise as pawn
-                    piece.symbol = piece.isWhite ? 'P' : 'p';
-                    piece.unicode = piece.isWhite ? '♙' : '♟';
+        const width = this.game.board.width;
+        const height = this.game.board.height;
+
+        for (let x = 0; x < width; x++) {
+            for (let y = 0; y < height; y++) {
+                const realPiece = this.game.board.getPiece(x, y);
+                const cell = newBoard[x] && newBoard[x][y];
+                if (!realPiece || realPiece === 'invalid' || !cell || cell === 'invalid') continue;
+
+                if (realPiece.isSecret && !realPiece.secretRevealed && realPiece.color !== playerColor) {
+                    cell.type = 'pawn';
+                    cell.symbol = realPiece.isWhite ? 'P' : 'p';
+                    cell.unicode = realPiece.isWhite ? '♙' : '♟';
+                    delete cell.isSecret;
+                    delete cell.secretRevealed;
                 }
             }
         }
-        
+
         payload.board = newBoard;
         return payload;
     }
 
     handleAction(action, playerColor) {
-        if (action.type === 'secret_setup' && this.game.secretSetupPhase) {
-            const secretOptions = this.game.secretOptions || { queens: 2, kings: 1, elizabeths: 0 };
-            
-            // Count requested pieces
-            let qCount = 0, kCount = 0, qeCount = 0;
-            for (const secret of action.secrets) {
-                if (secret.type === 'queen') qCount++;
-                if (secret.type === 'king') kCount++;
-                if (secret.type === 'queen_elizabeth') qeCount++;
-            }
+        if (!action || action.type !== 'secret_setup' || !this.game.secretSetupPhase) {
+            return false;
+        }
+        if (!playerColor || this.setupComplete[playerColor]) {
+            return false;
+        }
+        const secretsList = Array.isArray(action.secrets) ? action.secrets : [];
+        const secretOptions = this.game.secretOptions || { queens: 2, kings: 1, elizabeths: 0 };
 
-            if (qCount > secretOptions.queens || kCount > secretOptions.kings || qeCount > secretOptions.elizabeths) {
-                return false; // Exceeded limits
-            }
+        // Count requested pieces & reject duplicates
+        let qCount = 0, kCount = 0, qeCount = 0;
+        const seenCoords = new Set();
+        for (const secret of secretsList) {
+            if (!secret || typeof secret.x !== 'number' || typeof secret.y !== 'number') continue;
+            const coordKey = `${secret.x},${secret.y}`;
+            if (seenCoords.has(coordKey)) return false;
+            seenCoords.add(coordKey);
+            if (secret.type === 'queen') qCount++;
+            else if (secret.type === 'king') kCount++;
+            else if (secret.type === 'queen_elizabeth') qeCount++;
+            else return false;
+        }
 
-            const board = this.game.board;
-            for (const secret of action.secrets) {
-                const piece = board.getPiece(secret.x, secret.y);
-                if (piece && piece.color === playerColor && piece.type === 'pawn') {
-                    this.secretPieces[playerColor].push({ x: secret.x, y: secret.y, type: secret.type });
-                    // Actually change the type in the backend immediately
-                    piece.type = secret.type;
-                }
-            }
-            this.setupComplete[playerColor] = true;
+        if (qCount > (secretOptions.queens || 0) || kCount > (secretOptions.kings || 0) || qeCount > (secretOptions.elizabeths || 0)) {
+            return false; // Exceeded limits
+        }
 
-            // Check if all players are done
-            const allDone = this.game.players.every(p => this.setupComplete[p.color]);
-            if (allDone) {
-                this.game.secretSetupPhase = false;
-                this.game.lastMoveTime = Date.now();
+        const board = this.game.board;
+        for (const secret of secretsList) {
+            if (!secret || typeof secret.x !== 'number' || typeof secret.y !== 'number') continue;
+            const piece = board.getPiece(secret.x, secret.y);
+            if (piece && piece !== 'invalid' && piece.color === playerColor && piece.type === 'pawn') {
+                this.secretPieces[playerColor].push({ x: secret.x, y: secret.y, type: secret.type });
+                piece.type = secret.type;
+                piece.isSecret = true;
+                piece.secretRevealed = false;
+            }
+        }
+        this.setupComplete[playerColor] = true;
+
+        // Check if all players are done
+        const allDone = this.game.players.every(p => this.setupComplete[p.color]);
+        if (allDone) {
+            this.game.secretSetupPhase = false;
+            this.game.lastMoveTime = Date.now();
+
+            // If combined with KungFu, start KungFu loops now if not already started
+            const kungfuStrategy = this.game.variantStrategies.find(s => s.hasCooldowns && s.hasCooldowns());
+            if (kungfuStrategy && kungfuStrategy.startGameHook) {
+                kungfuStrategy.startGameHook();
+            } else {
                 const currentColor = this.game.getCurrentColor();
                 if (this.game.playerTypes && this.game.playerTypes[currentColor] === 'computer') {
                     this.game._waitForComputersReady(() => {
-                        if (!this.game.isGameOver) {
+                        if (!this.game.isGameOver && !this.game._cleanedUp) {
                             this.game.scheduleComputerMove();
                         }
                     });
                 }
             }
-            return true;
         }
-        return false;
+        return true;
     }
 
     onCheckmate(color) {
+        const width = this.game.board.width;
+        const height = this.game.board.height;
         // Find all active kings
         const kings = [];
-        for (let y = 0; y < 8; y++) {
-            for (let x = 0; x < 8; x++) {
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
                 const piece = this.game.board.getPiece(x, y);
-                if (piece && piece.type === 'king' && piece.color === color && !piece.frozen) {
-                    kings.push({x, y, piece});
+                if (piece && piece !== 'invalid' && piece.type === 'king' && piece.color === color && !piece.frozen) {
+                    kings.push({ x, y, piece });
                 }
             }
         }
@@ -154,10 +199,10 @@ class SecretChess extends BaseVariant {
         for (const king of kings) {
             // Is this specific king attacked?
             let attacked = false;
-            for (let y = 0; y < 8; y++) {
-                for (let x = 0; x < 8; x++) {
+            for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
                     const enemyPiece = this.game.board.getPiece(x, y);
-                    if (enemyPiece && enemyPiece.color !== color) {
+                    if (enemyPiece && enemyPiece !== 'invalid' && enemyPiece.color !== color) {
                         if (enemyPiece.isValidMove(this.game.board, x, y, king.x, king.y)) {
                             attacked = true;
                             break;
@@ -169,18 +214,16 @@ class SecretChess extends BaseVariant {
 
             if (attacked) {
                 king.piece.frozen = true;
+                king.piece.secretRevealed = true;
                 frozeAny = true;
                 activeKingsCount--;
             }
         }
 
-        // If we froze a king, and they still have another active king, we handled it.
-        // Wait, what if they don't have another king? Then we return false to let the game end.
         if (frozeAny && activeKingsCount > 0) {
             return true;
         }
         
-        // Either no king was attacked (stalemate?) or they have no more active kings
         return false;
     }
 }

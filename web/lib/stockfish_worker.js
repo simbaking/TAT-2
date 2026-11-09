@@ -42,6 +42,10 @@ try {
 // Forward commands from parent to Stockfish
 parentPort.on('message', (cmd) => {
     if (typeof cmd === 'string') {
+        // Guard against UCI options that deadlock or do not exist in single-threaded 2019 stockfish.js
+        if (/^setoption\s+name\s+(Threads|UCI_ShowWDL)\b/i.test(cmd.trim())) {
+            return;
+        }
         // stockfish.js sets up a global onmessage handler
         if (typeof self.onmessage === 'function') {
             self.onmessage({ data: cmd });

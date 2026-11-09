@@ -4,7 +4,7 @@ class BaseVariant {
     }
 
     setupBoard() {
-        throw new Error("setupBoard() must be implemented by variant.");
+        // Optional hook for variants that customize board setup
     }
 
     makeMove(startX, startY, endX, endY, playerName, promotionPiece) {
