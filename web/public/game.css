@@ -533,15 +533,15 @@
     font-family: 'Courier New', monospace;
     font-size: 1.5rem;
     font-weight: bold;
-    background: #333;
-    color: #fff;
+    background: #e5e7eb;
+    color: #000;
     padding: 0.25rem 0.5rem;
     border-radius: 4px;
 }
 
 .player.active .timer-display {
-    background: var(--primary-color);
-    color: white;
+    background: #fde68a;
+    color: #000;
 }
 
 .final-scores {

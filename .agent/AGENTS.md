@@ -8,3 +8,6 @@
 
 > [!IMPORTANT]
 > **Server Startup**: Whenever starting the Chess Tournament server (`web/server.js`), automatically open the app in Google Chrome (`open -a "Google Chrome" http://localhost:3000`).
+
+> [!IMPORTANT]
+> **Sandbox Escalation**: When a command fails because of the sandbox (e.g. git `index.lock` errors, network access), do NOT ask in chat whether to retry. Immediately re-run only that command with `BypassSandbox: true` so the approval popup opens. The user picks the scope of the access there. Keep the `toolSummary` identical to the failed attempt.
