@@ -22,23 +22,29 @@
                 </div>
             </div>
             
-            <button class="btn btn-info" onclick="openLeaderboard()">TAT Leaderboard</button>
+            <button class="btn btn-info" onclick="openLeaderboard()">All-Time Leaderboard 🏆</button>
 
             <div class="account-dropdown" style="position: relative;">
                 <button class="btn" id="account-btn" onclick="document.getElementById('account-menu').classList.toggle('show')">Account 👤</button>
-                <div id="account-menu" class="dropdown-content">
+                <div id="account-menu" class="dropdown-content" style="min-width: 280px;">
                     <div id="login-form-container">
-                        <input type="text" id="auth-username" placeholder="Username" style="margin-bottom: 5px; width: 100%; box-sizing: border-box;">
-                        <input type="password" id="auth-password" placeholder="Password" style="margin-bottom: 5px; width: 100%; box-sizing: border-box;">
-                        <div style="display: flex; gap: 5px;">
-                            <button class="btn btn-success" style="flex: 1;" onclick="handleLogin()">Log In</button>
-                            <button class="btn btn-primary" style="flex: 1;" onclick="handleSignup()">Sign Up</button>
+                        <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 8px;">Shared account across TAT &amp; TAT 2</p>
+                        <input type="text" id="auth-username" placeholder="Username" onkeydown="if(event.key==='Enter') handleLogin()" style="margin-bottom: 6px; width: 100%; box-sizing: border-box;">
+                        <input type="password" id="auth-password" placeholder="Password" onkeydown="if(event.key==='Enter') handleLogin()" style="margin-bottom: 8px; width: 100%; box-sizing: border-box;">
+                        <div style="display: flex; gap: 6px;">
+                            <button type="button" class="btn btn-success" style="flex: 1; padding: 0.6rem;" onclick="handleLogin()">Log In</button>
+                            <button type="button" class="btn btn-primary" style="flex: 1; padding: 0.6rem;" onclick="handleSignup()">Sign Up</button>
                         </div>
                     </div>
                     <div id="logged-in-container" style="display: none; text-align: center;">
-                        <p style="margin-bottom: 5px;">Logged in as: <strong id="logged-in-username"></strong></p>
-                        <p style="margin-bottom: 10px;">Elo: <strong id="logged-in-elo"></strong></p>
-                        <button class="btn btn-danger" style="width: 100%;" onclick="handleLogout()">Log Out</button>
+                        <p style="margin-bottom: 6px;">Logged in as: <strong id="logged-in-username"></strong></p>
+                        <div class="account-stats-grid">
+                            <div><span>Elo</span><strong id="logged-in-elo">400</strong></div>
+                            <div><span>🏆 Wins</span><strong id="logged-in-twins">0 / 0</strong></div>
+                            <div><span>W-L-D</span><strong id="logged-in-wld">0-0-0</strong></div>
+                            <div><span>Avg Pos</span><strong id="logged-in-avgpos">-</strong></div>
+                        </div>
+                        <button type="button" class="btn btn-danger" style="width: 100%; margin-top: 10px;" onclick="handleLogout()">Log Out</button>
                     </div>
                 </div>
             </div>
@@ -54,10 +60,10 @@
         </header>
 
         <!-- Leaderboard Modal -->
-        <div id="leaderboard-modal" class="modal" style="display: none;">
-            <div class="modal-content" style="max-width: 400px;">
-                <h2>TAT Leaderboard 🏆</h2>
-                <div id="leaderboard-list" style="max-height: 300px; overflow-y: auto; margin-top: 10px;">
+        <div id="leaderboard-modal" class="modal" style="display: none;" onclick="if(event.target===this) closeLeaderboard()">
+            <div class="modal-content" style="max-width: 700px;">
+                <h2>👑 All-Time Leaderboard (TAT &amp; TAT 2)</h2>
+                <div id="leaderboard-list" style="max-height: 420px; overflow-y: auto; margin-top: 12px;">
                     <!-- Leaderboard populated here -->
                 </div>
                 <button class="btn" style="margin-top: 15px; width: 100%;" onclick="closeLeaderboard()">Close</button>
@@ -133,11 +139,28 @@
                 <div id="timer" class="timer"></div>
             </section>
 
-            <!-- Leaderboard Section -->
-            <section class="card leaderboard-card">
-                <h2>🏆 Leaderboard</h2>
-                <div id="leaderboard"></div>
-            </section>
+            <!-- Live Standings & Permanent All-Time Leaderboard Row -->
+            <div class="standings-row">
+                <section class="card live-standings-card">
+                    <h2>⏱️ Live Tournament Standings</h2>
+                    <div id="leaderboard"></div>
+                </section>
+
+                <section class="card alltime-leaderboard-card">
+                    <div class="alltime-header">
+                        <h2>👑 All-Time Leaderboard <span class="shared-badge">TAT + TAT 2</span></h2>
+                        <select id="alltime-sort" class="alltime-sort-select" aria-label="Sort All-Time Leaderboard">
+                            <option value="elo" selected>Sort: Elo</option>
+                            <option value="tournamentWins">Sort: Tourney Wins</option>
+                            <option value="gamesWon">Sort: Game Wins</option>
+                            <option value="avgPos">Sort: Avg Finish</option>
+                        </select>
+                    </div>
+                    <div id="alltime-leaderboard" class="alltime-table-wrap">
+                        <p class="empty-state">Loading permanent leaderboard...</p>
+                    </div>
+                </section>
+            </div>
 
             <!-- Start Game Section -->
             <!-- Start Game Section (Disabled) -->

@@ -9,10 +9,25 @@ class Tournament {
         this.mode = 'legacy';
         this.allowVariants = true;
         this.allowedVariants = ['standard', 'freestyle', 'kungfu', 'crazyhouse', 'kingofthehill', 'atomic', '4player', '3player_hex', '2player_hex', '6x6', '6x6_same_bishop', '4x4', '4x4_pawn_center', 'secret', 'fogofwar']; // Specific allowed variants
+        this.gamesCompleted = 0;
+        this.resultsRecorded = false;
+        this.onGameResultRecorded = null;
     }
 
     registerPlayer(name, isComputer = false, level = null, browserId = null, clientIP = null, initialElo = null) {
         this.players.push(new Player(name, isComputer, level, browserId, clientIP, initialElo));
+    }
+
+    unregisterPlayer(name) {
+        if (!name) return false;
+        const lower = name.toLowerCase();
+        const player = this.players.find(p => p.getName().toLowerCase() === lower);
+        if (!player || player.isBusy()) return false;
+        if (typeof player.destroyEngine === 'function') {
+            player.destroyEngine();
+        }
+        this.players = this.players.filter(p => p !== player);
+        return true;
     }
 
     getPlayerByBrowserId(browserId) {
@@ -24,11 +39,18 @@ class Tournament {
     }
 
     startTournament(durationMillis, allowVariants = true, allowedVariants = ['standard', 'freestyle', 'kungfu', 'crazyhouse', 'kingofthehill', 'atomic', '4player', '3player_hex', '2player_hex', '6x6', '6x6_same_bishop', '4x4', '4x4_pawn_center', 'secret', 'fogofwar'], mode = 'legacy') {
-        // Reset scores for all players
+        // Reset scores and tournament state for all players
         this.players.forEach(p => {
             p.score = 0;
             p.eliminated = false;
+            p.eliminationPosition = null;
             p.timeLeft = durationMillis;
+            p.busy = false;
+            p.activeGameId = null;
+            p.lastGameEndTime = null;
+            if (p._engine && typeof p._engine.resetForNewGame === 'function') {
+                p._engine.resetForNewGame();
+            }
         });
 
         this.startTime = Date.now();
@@ -36,6 +58,8 @@ class Tournament {
         this.allowVariants = allowVariants;
         this.allowedVariants = allowedVariants;
         this.mode = mode;
+        this.gamesCompleted = 0;
+        this.resultsRecorded = false;
         this.isRunning = true;
 
         // Verbose logging for timer debugging
@@ -191,8 +215,10 @@ class Tournament {
         const players = playerNames.map(name => this.getPlayerByName(name)).filter(p => p);
         if (players.length < 2) {
             console.error('Not enough valid players found for game result');
-            return;
+            return [];
         }
+
+        this.gamesCompleted = (this.gamesCompleted || 0) + 1;
 
         const isDraw = !winnerName || winnerName === 'draw';
         const winner = (!isDraw && winnerName) ? this.getPlayerByName(winnerName) : null;
@@ -241,20 +267,34 @@ class Tournament {
             }
         }
 
-        // 2. Calculate and Apply ELO adjustments
+        // 2. Calculate and Apply ELO adjustments using pre-game ELOs
         // To simplify multi-player ELO, treat it as a series of 1v1 matches vs average opponent ELO.
+        const preGameElos = new Map(players.map(p => [p, p.getElo()]));
+        const humanResults = [];
         players.forEach(p => {
             if (!p.isComputerPlayer()) {
                 const opponents = players.filter(opp => opp !== p);
-                const avgOpponentElo = opponents.reduce((sum, opp) => sum + opp.getElo(), 0) / opponents.length;
+                const avgOpponentElo = opponents.reduce((sum, opp) => sum + preGameElos.get(opp), 0) / opponents.length;
                 
                 let actualScore = 0;
-                if (isDraw) actualScore = 0.5;
-                else if (p === winner) actualScore = 1.0;
+                let outcome = 'loss';
+                if (isDraw) {
+                    actualScore = 0.5;
+                    outcome = 'draw';
+                } else if (p === winner) {
+                    actualScore = 1.0;
+                    outcome = 'win';
+                }
                 
-                const eloChange = this.calculateEloChange(p.getElo(), avgOpponentElo, actualScore, duration);
+                const startElo = preGameElos.get(p);
+                const eloChange = this.calculateEloChange(startElo, avgOpponentElo, actualScore, duration);
                 p.adjustElo(eloChange);
-                console.log(`${p.getName()} ELO: ${p.getElo() - eloChange} → ${p.getElo()} (${eloChange >= 0 ? '+' : ''}${eloChange})`);
+                console.log(`${p.getName()} ELO: ${startElo} → ${p.getElo()} (${eloChange >= 0 ? '+' : ''}${eloChange})`);
+                humanResults.push({
+                    name: p.getName(),
+                    eloChange,
+                    outcome
+                });
             }
         });
 
@@ -264,13 +304,27 @@ class Tournament {
                 player.addScore(points);
             }
         });
+
+        if (humanResults.length > 0 && typeof this.onGameResultRecorded === 'function') {
+            Promise.resolve(this.onGameResultRecorded(humanResults)).catch(err => {
+                console.error('[Tournament] Error in onGameResultRecorded:', err);
+            });
+        }
+
+        return humanResults;
     }
 
     getRemainingTime() {
         if (!this.isRunning) return 0;
         const elapsed = Date.now() - this.startTime;
         if (this.mode === 'survival') {
-            return Math.max(0, this.durationLimit - elapsed); // For UI timer we can show global survival time or hide it
+            const activeTimes = this.players
+                .filter(p => !p.eliminated)
+                .map(p => Math.max(0, this.durationLimit + (p.score || 0) - elapsed));
+            if (activeTimes.length > 0) {
+                return Math.max(0, this.durationLimit - elapsed, ...activeTimes);
+            }
+            return Math.max(0, this.durationLimit - elapsed);
         }
         return Math.max(0, this.durationLimit - elapsed);
     }
@@ -288,9 +342,11 @@ class Tournament {
         this.startTime = null;
         this.durationLimit = 0;
         this.mode = 'legacy';
+        this.gamesCompleted = 0;
+        this.resultsRecorded = false;
         this.allowVariants = true;
         this.allowedVariants = ['standard', 'freestyle', 'kungfu', 'crazyhouse', 'kingofthehill', 'atomic', '4player', '3player_hex', '2player_hex', '6x6', '6x6_same_bishop', '4x4', '4x4_pawn_center', 'secret', 'fogofwar'];
-        console.log('Tournament reset (scores cleared, players preserved).');
+        console.log('Tournament reset (scores cleared, players removed).');
     }
     toJSON() {
         return {
@@ -298,6 +354,9 @@ class Tournament {
             isRunning: this.isRunning,
             startTime: this.startTime,
             durationLimit: this.durationLimit,
+            mode: this.mode || 'legacy',
+            gamesCompleted: this.gamesCompleted || 0,
+            resultsRecorded: Boolean(this.resultsRecorded),
             allowVariants: this.allowVariants,
             allowedVariants: this.allowedVariants
         };
@@ -313,6 +372,9 @@ class Tournament {
         tournament.isRunning = data.isRunning;
         tournament.startTime = data.startTime;
         tournament.durationLimit = data.durationLimit;
+        tournament.mode = data.mode || (data.players && data.players.some(p => p.timeLeft > 0 || p.eliminated || p.eliminationPosition) ? 'survival' : 'legacy');
+        tournament.gamesCompleted = Number(data.gamesCompleted) || 0;
+        tournament.resultsRecorded = Boolean(data.resultsRecorded);
         tournament.allowVariants = data.allowVariants;
         tournament.allowedVariants = data.allowedVariants;
 

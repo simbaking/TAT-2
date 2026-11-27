@@ -968,10 +968,179 @@ h1 {
     z-index: 1000;
 }
 .modal-content {
-    background: var(--card-bg);
-    padding: 20px;
-    border-radius: 10px;
-    border: 1px solid var(--border-color);
-    width: 90%;
-    max-width: 500px;
+    background: var(--bg-card);
+    padding: 24px;
+    border-radius: 1rem;
+    border: 2px solid var(--border);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    width: 92%;
+    max-width: 700px;
+}
+
+/* ==================== Live Standings & Permanent All-Time Leaderboard ==================== */
+.standings-row {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    gap: 1.5rem;
+    align-items: start;
+}
+
+@media (max-width: 980px) {
+    .standings-row {
+        grid-template-columns: 1fr;
+    }
+}
+
+.alltime-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 1rem;
+}
+
+.alltime-header h2 {
+    margin-bottom: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.shared-badge {
+    font-size: 0.7rem;
+    font-weight: 800;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--gold);
+    color: #1c0a00;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.alltime-sort-select {
+    padding: 0.45rem 0.75rem !important;
+    font-size: 0.85rem !important;
+    width: auto !important;
+    max-width: 200px;
+    cursor: pointer;
+}
+
+.alltime-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    max-height: 420px;
+    overflow-y: auto;
+}
+
+.alltime-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+}
+
+.alltime-table thead th {
+    position: sticky;
+    top: 0;
+    background: var(--bg-card);
+    color: var(--gold);
+    text-align: left;
+    padding: 0.6rem 0.65rem;
+    border-bottom: 2px solid var(--border);
+    font-weight: 700;
+    text-transform: uppercase;
+    font-size: 0.78rem;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+}
+
+.alltime-table th.num,
+.alltime-table td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.alltime-table tbody td {
+    padding: 0.65rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.alltime-table tbody tr:nth-child(even) {
+    background: rgba(0, 0, 0, 0.18);
+}
+
+.alltime-table tbody tr:hover {
+    background: rgba(249, 115, 22, 0.18);
+}
+
+.alltime-table tbody tr.alltime-row-me {
+    background: rgba(249, 115, 22, 0.28);
+    font-weight: 700;
+}
+
+.alltime-table .rank-cell {
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+.alltime-table .user-cell {
+    font-weight: 700;
+}
+
+.alltime-table .elo-cell {
+    font-weight: 800;
+    color: var(--gold);
+}
+
+.alltime-table .muted-sub {
+    color: var(--text-muted);
+    font-size: 0.82em;
+    font-weight: 500;
+}
+
+.you-pill {
+    display: inline-block;
+    font-size: 0.68rem;
+    font-weight: 800;
+    padding: 1px 6px;
+    margin-left: 4px;
+    border-radius: 999px;
+    background: var(--gold);
+    color: #1c0a00;
+    text-transform: uppercase;
+    vertical-align: middle;
+}
+
+.account-stats-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin: 8px 0;
+    text-align: left;
+}
+
+.account-stats-grid > div {
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.account-stats-grid > div span {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    font-weight: 600;
+}
+
+.account-stats-grid > div strong {
+    font-size: 0.95rem;
+    font-weight: 800;
+    color: var(--text);
 }

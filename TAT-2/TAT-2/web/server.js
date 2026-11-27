@@ -1,8 +1,10 @@
 require('dotenv').config({ path: require('path').join(__dirname, '.env') });
 const { MongoClient } = require('mongodb');
+const AccountStore = require('./lib/AccountStore');
 
 let dbClient;
 let db;
+let tournamentStateCollection;
 let issuesCollection;
 const mongoUri = process.env.MONGODB_URI;
 
@@ -15,6 +17,7 @@ async function connectDB() {
         dbClient = new MongoClient(mongoUri);
         await dbClient.connect();
         db = dbClient.db('chessDB');
+        tournamentStateCollection = db.collection('tournament_state');
         issuesCollection = db.collection('issues_tat2');
         console.log('[DB] Connected to MongoDB');
         return true;
@@ -145,6 +148,26 @@ app.use(express.static(path.join(__dirname, 'public'), {
 // Global tournament instance
 const tournament = new Tournament();
 
+const accountStore = new AccountStore({
+    usersFilePath: path.join(__dirname, 'users.json'),
+    sessionsFilePath: path.join(__dirname, 'sessions.json')
+});
+
+tournament.onGameResultRecorded = async (humanResults) => {
+    for (const hr of humanResults) {
+        const updated = await accountStore.recordGameOutcome(hr.name, {
+            eloChange: hr.eloChange,
+            outcome: hr.outcome
+        });
+        if (updated) {
+            const tp = tournament.getPlayerByName(hr.name);
+            if (tp && !tp.isComputerPlayer()) {
+                tp.setElo(updated.elo);
+            }
+        }
+    }
+};
+
 // Active games storage
 const activeGames = new Map();
 GlobalAnalyzer.setGamesMap(activeGames);
@@ -240,8 +263,14 @@ function createGame(player1Name, player2Name, timeControlMinutes, incrementSecon
         } catch (e) {
             console.error(`Error recording game result for game ${gameId}:`, e);
         } finally {
-            if (p1End) p1End.setBusy(false);
-            if (p2End) p2End.setBusy(false);
+            if (p1End) {
+                p1End.setBusy(false);
+                if (p1End.setLastGameEndTime) p1End.setLastGameEndTime(Date.now());
+            }
+            if (p2End) {
+                p2End.setBusy(false);
+                if (p2End.setLastGameEndTime) p2End.setLastGameEndTime(Date.now());
+            }
             if (game.cleanup) game.cleanup();
 
             // Delay game deletion to give clients time to see the final game state
@@ -324,33 +353,28 @@ function saveState() {
             activeGames: Array.from(activeGames.values()).map(g => g.toJSON()),
             gameOffers: gameOffers
         };
-        fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
-
-        // Persist Elos of human players back to users.json
-        let usersChanged = false;
-        tournament.getPlayers().forEach(p => {
-            if (!p.isComputerPlayer()) {
-                const username = Object.keys(users).find(u => u.toLowerCase() === p.getName().toLowerCase());
-                if (username) {
-                    if (users[username].elo !== p.getElo()) {
-                        users[username].elo = p.getElo();
-                        usersChanged = true;
-                    }
-                }
-            }
-        });
-        if (usersChanged) saveUsers();
+        if (typeof tournamentStateCollection !== 'undefined' && tournamentStateCollection) {
+            tournamentStateCollection.updateOne({ _id: 'stateData_tat2_legacy' }, { $set: { data: state } }, { upsert: true }).catch(err => console.error('[DB] Failed to save state', err));
+        } else {
+            fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
+        }
     } catch (err) {
         console.error('Failed to save state:', err);
     }
 }
 
-function loadState() {
-    if (!fs.existsSync(STATE_FILE)) return;
-
+async function loadState() {
     try {
-        console.log('[STATE_LOAD] Loading tournament state...');
-        const data = JSON.parse(fs.readFileSync(STATE_FILE));
+        let data = null;
+        if (typeof tournamentStateCollection !== 'undefined' && tournamentStateCollection) {
+            const doc = await tournamentStateCollection.findOne({ _id: 'stateData_tat2_legacy' });
+            if (doc && doc.data) data = doc.data;
+        }
+        if (!data && fs.existsSync(STATE_FILE)) {
+            console.log('[STATE_LOAD] Loading tournament state...');
+            data = JSON.parse(fs.readFileSync(STATE_FILE));
+        }
+        if (!data) return;
 
         // Verbose logging for debugging timer issues
         const savedTimestamp = data.timestamp;
@@ -381,8 +405,19 @@ function loadState() {
         tournament.isRunning = restoredTournament.isRunning;
         tournament.startTime = restoredTournament.startTime;
         tournament.durationLimit = restoredTournament.durationLimit;
+        tournament.gamesCompleted = restoredTournament.gamesCompleted || 0;
+        tournament.resultsRecorded = Boolean(restoredTournament.resultsRecorded);
         tournament.allowVariants = restoredTournament.allowVariants;
         tournament.allowedVariants = restoredTournament.allowedVariants;
+
+        for (const p of tournament.players) {
+            if (!p.isComputerPlayer()) {
+                const acc = await accountStore.getUserByUsername(p.getName());
+                if (acc && typeof acc.elo === 'number') {
+                    p.setElo(acc.elo);
+                }
+            }
+        }
 
         // Restore Offers
         gameOffers = data.gameOffers || [];
@@ -406,8 +441,14 @@ function loadState() {
                     } catch (e) {
                         console.error(`Error recording game result for game ${gameData.gameId}:`, e);
                     } finally {
-                        if (p1End) p1End.setBusy(false);
-                        if (p2End) p2End.setBusy(false);
+                        if (p1End) {
+                            p1End.setBusy(false);
+                            if (p1End.setLastGameEndTime) p1End.setLastGameEndTime(Date.now());
+                        }
+                        if (p2End) {
+                            p2End.setBusy(false);
+                            if (p2End.setLastGameEndTime) p2End.setLastGameEndTime(Date.now());
+                        }
                         if (game.cleanup) game.cleanup();
 
                         // Delay game deletion to give clients time to see the final game state
@@ -468,23 +509,32 @@ function loadState() {
     }
 }
 
-// Load state on startup
-loadState();
+// Load state on startup (called in startServer)
 
-function recordTournamentResults() {
-    const sortedPlayers = tournament.getPlayers().sort((a, b) => b.getElo() - a.getElo());
-    let usersChanged = false;
-    sortedPlayers.forEach((p, index) => {
-        if (!p.isComputerPlayer()) {
-            const username = Object.keys(users).find(u => u.toLowerCase() === p.getName().toLowerCase());
-            if (username) {
-                users[username].totalTournaments = (users[username].totalTournaments || 0) + 1;
-                users[username].totalPosition = (users[username].totalPosition || 0) + (index + 1);
-                usersChanged = true;
-            }
-        }
+async function recordTournamentResults() {
+    if (tournament.resultsRecorded) return;
+    const players = tournament.getPlayers();
+    if (players.length < 2) return;
+
+    const anyScore = players.some(p => (p.getScore() || 0) > 0);
+    if (!tournament.gamesCompleted && !anyScore) {
+        tournament.resultsRecorded = true;
+        return;
+    }
+    tournament.resultsRecorded = true;
+
+    const sortedPlayers = [...players].sort((a, b) => {
+        const scoreDiff = (b.getScore() || 0) - (a.getScore() || 0);
+        if (scoreDiff !== 0) return scoreDiff;
+        return (b.getElo() || 0) - (a.getElo() || 0);
     });
-    if (usersChanged) saveUsers();
+
+    for (let index = 0; index < sortedPlayers.length; index++) {
+        const p = sortedPlayers[index];
+        if (!p.isComputerPlayer()) {
+            await accountStore.recordTournamentFinish(p.getName(), { position: index + 1 });
+        }
+    }
 }
 
 // If tournament was running when we loaded state, restart the monitor intervals
@@ -525,8 +575,10 @@ if (tournament.checkIsRunning()) {
                 // Clear all games immediately when tournament ends
                 activeGames.clear();
                 console.log('All active games cleared.');
-                recordTournamentResults();
             }
+
+            recordTournamentResults().catch(err => console.error('[TOURNAMENT_RESULTS] Error:', err));
+            saveState();
 
             clearInterval(tournamentMonitorInterval);
             tournamentMonitorInterval = null;
@@ -662,6 +714,11 @@ if (tournament.checkIsRunning()) {
                     if (offer.targets && offer.targets.length > 0 && !offer.targets.includes('Any')) {
                         return offer.targets.includes(p.getName());
                     }
+                    // Check if CPU just left a game within the 10-second priority window
+                    const lastGameEnd = p.getLastGameEndTime ? p.getLastGameEndTime() : (p.lastGameEndTime || 0);
+                    if (lastGameEnd > 0 && (now - lastGameEnd < HUMAN_PRIORITY_DELAY)) {
+                        return false;
+                    }
                     return true;
                 });
 
@@ -704,183 +761,129 @@ process.on('SIGTERM', () => { console.log('Saving state...'); saveState(); proce
 
 
 // ================= User Authentication & Management =================
-const crypto = require('crypto');
-const USERS_FILE = path.join(__dirname, 'users.json');
-let users = {};
-let activeSessions = {}; // token -> username
 
-// Load users
-function loadUsers() {
-    try {
-        if (fs.existsSync(USERS_FILE)) {
-            const data = fs.readFileSync(USERS_FILE, 'utf8');
-            users = JSON.parse(data);
-            
-            // Clean up old accounts (not logged in for 90 days)
-            let changed = false;
-            const now = Date.now();
-            const NINETY_DAYS = 90 * 24 * 60 * 60 * 1000;
-            
-            for (const username in users) {
-                const user = users[username];
-                if (now - (user.lastLogin || 0) > NINETY_DAYS) {
-                    delete users[username];
-                    changed = true;
-                }
-            }
-            if (changed) saveUsers();
+app.post('/api/signup', async (req, res) => {
+    const { username, password, browserId } = req.body || {};
+    const result = await accountStore.signup(username, password);
+    if (!result.success) {
+        return res.status(400).json({ error: result.error });
+    }
+    if (browserId) {
+        const existingPlayer = tournament.getPlayerByBrowserId(browserId);
+        if (existingPlayer && !existingPlayer.isComputerPlayer() && !existingPlayer.isBusy()) {
+            tournament.players = tournament.players.filter(p => p !== existingPlayer);
         }
-    } catch (err) {
-        console.error('Error loading users:', err);
     }
-}
-function saveUsers() {
-    try {
-        fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2));
-    } catch (err) {
-        console.error('Error saving users:', err);
-    }
-}
-loadUsers();
-
-app.post('/api/signup', (req, res) => {
-    const { username, password } = req.body;
-    if (!username || !password || username.trim() === '') {
-        return res.status(400).json({ error: 'Username and password required' });
-    }
-    const lowerUser = username.trim().toLowerCase();
-    
-    // Case-insensitive username check
-    const existing = Object.keys(users).find(u => u.toLowerCase() === lowerUser);
-    if (existing) {
-        return res.status(400).json({ error: 'Username already taken' });
-    }
-    
-    const passwordHash = crypto.createHash('sha256').update(password).digest('hex');
-    const actualUsername = username.trim();
-    users[actualUsername] = {
-        passwordHash,
-        elo: 400,
-        lastLogin: Date.now()
-    };
-    saveUsers();
-    
-    // Auto-login
-    const token = crypto.randomBytes(32).toString('hex');
-    activeSessions[token] = actualUsername;
-    
-    res.json({ success: true, token, username: actualUsername, elo: 400 });
+    res.json(result);
 });
 
-app.post('/api/login', (req, res) => {
-    const { username, password } = req.body;
-    if (!username || !password) return res.status(400).json({ error: 'Missing credentials' });
-    
-    const lowerUser = username.trim().toLowerCase();
-    const actualUsername = Object.keys(users).find(u => u.toLowerCase() === lowerUser);
-    
-    if (!actualUsername) return res.status(401).json({ error: 'Invalid username or password' });
-    
-    const user = users[actualUsername];
-    const hash = crypto.createHash('sha256').update(password).digest('hex');
-    
-    if (user.passwordHash !== hash) {
-        return res.status(401).json({ error: 'Invalid username or password' });
+app.post('/api/login', async (req, res) => {
+    const { username, password, browserId } = req.body || {};
+    const result = await accountStore.login(username, password);
+    if (!result.success) {
+        return res.status(result.status || 401).json({ error: result.error });
     }
-    
-    user.lastLogin = Date.now();
-    saveUsers();
-    
-    const token = crypto.randomBytes(32).toString('hex');
-    activeSessions[token] = actualUsername;
-    
-    res.json({ success: true, token, username: actualUsername, elo: user.elo });
+    if (browserId) {
+        const existingPlayer = tournament.getPlayerByBrowserId(browserId);
+        if (existingPlayer && !existingPlayer.isComputerPlayer() && !existingPlayer.isBusy() && existingPlayer.getName().toLowerCase() !== result.username.toLowerCase()) {
+            tournament.players = tournament.players.filter(p => p !== existingPlayer);
+        }
+    }
+    res.json(result);
 });
 
-app.post('/api/logout', (req, res) => {
+app.post('/api/logout', async (req, res) => {
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
         const token = authHeader.split(' ')[1];
-        delete activeSessions[token];
+        const username = await accountStore.logout(token);
+        if (username) {
+            if (tournament.unregisterPlayer) tournament.unregisterPlayer(username);
+            gameOffers = gameOffers.filter(o => (o.player || '').toLowerCase() !== username.toLowerCase());
+        }
     }
     res.json({ success: true });
 });
 
-app.get('/api/leaderboard', (req, res) => {
-    const leaderboard = Object.keys(users).map(username => {
-        const u = users[username];
-        const avgPos = u.totalTournaments ? (u.totalPosition / u.totalTournaments) : null;
-        return {
-            username,
-            elo: u.elo,
-            avgEndingPosition: avgPos
-        };
-    }).sort((a, b) => b.elo - a.elo);
+app.get('/api/me', async (req, res) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({ error: 'Not authenticated' });
+    }
+    const token = authHeader.split(' ')[1];
+    const userDoc = await accountStore.getSessionUser(token);
+    if (!userDoc) {
+        return res.status(401).json({ error: 'Session expired or invalid' });
+    }
+    const stats = AccountStore.formatPublicStats(userDoc);
+    res.json({ success: true, username: userDoc.username, elo: userDoc.elo, stats });
+});
+
+app.get('/api/leaderboard', async (req, res) => {
+    const leaderboard = await accountStore.getLeaderboard();
     res.json(leaderboard);
 });
 
 // API Routes
 
 // Register a player
-app.post('/api/register', (req, res) => {
-    let { name, isComputer, level, browserId } = req.body;
+app.post('/api/register', async (req, res) => {
+    let { name, isComputer, level, browserId } = req.body || {};
     const clientIP = req.ip || req.connection.remoteAddress || 'unknown';
     console.log(`Register request: ${name}, isComputer: ${isComputer}, level: ${level}, IP: ${clientIP}`);
 
     let initialElo = null;
+    let sessionUser = null;
 
     if (!isComputer) {
         const authHeader = req.headers.authorization;
-        let authUsername = null;
-        
         if (authHeader && authHeader.startsWith('Bearer ')) {
             const token = authHeader.split(' ')[1];
-            authUsername = activeSessions[token];
+            sessionUser = await accountStore.getSessionUser(token);
+            if (!sessionUser) {
+                return res.status(401).json({ error: 'Session expired or invalid. Please log out and log in again.' });
+            }
         }
-        
-        if (authUsername) {
-            // Logged in: Ensure they register with their authenticated name
-            if (name && name.toLowerCase() !== authUsername.toLowerCase()) {
+
+        if (sessionUser) {
+            if (name && name.trim() && name.trim().toLowerCase() !== sessionUser.username.toLowerCase()) {
                 return res.status(400).json({ error: 'You can only register as your logged-in username' });
             }
-            name = authUsername; // Force the exact case of the registered user
-            
-            if (users[name]) {
-                initialElo = users[name].elo;
-            }
+            name = sessionUser.username;
+            initialElo = (sessionUser.elo !== null && sessionUser.elo !== undefined) ? sessionUser.elo : 400;
         } else {
-            // Not logged in: Guest player
             if (!name || name.trim() === '') {
                 return res.status(400).json({ error: 'Player name is required' });
             }
-            // Block if the name belongs to a registered user
-            const lowerName = name.trim().toLowerCase();
-            const existingUser = Object.keys(users).find(u => u.toLowerCase() === lowerName);
+            name = name.trim();
+            const existingUser = await accountStore.getUserByUsername(name);
             if (existingUser) {
                 return res.status(401).json({ error: 'This name belongs to a registered user. Please log in to use it.' });
+            }
+            if (browserId) {
+                const existingByBrowserId = tournament.getPlayerByBrowserId(browserId);
+                if (existingByBrowserId && !existingByBrowserId.isComputerPlayer()) {
+                    return res.status(400).json({
+                        error: `This device is already registered as ${existingByBrowserId.getName()}`,
+                        existingPlayer: existingByBrowserId.getName()
+                    });
+                }
             }
         }
     } else {
         if (!name || name.trim() === '') {
             return res.status(400).json({ error: 'Player name is required' });
         }
+        name = name.trim();
     }
 
     const existing = tournament.getPlayerByName(name);
     if (existing) {
-        return res.status(400).json({ error: 'Player already exists' });
-    }
-
-    // Server-side check: One human player per browser ID
-    if (!isComputer && browserId) {
-        const existingByBrowserId = tournament.getPlayerByBrowserId(browserId);
-        if (existingByBrowserId && !existingByBrowserId.isComputerPlayer()) {
-            console.log(`[REGISTER] Rejected: browserId ${browserId} already has human player ${existingByBrowserId.getName()}`);
-            return res.status(400).json({
-                error: `This device is already registered as ${existingByBrowserId.getName()}`,
-                existingPlayer: existingByBrowserId.getName()
-            });
+        if (sessionUser && existing.getName().toLowerCase() === sessionUser.username.toLowerCase()) {
+            if (initialElo !== null) existing.setElo(initialElo);
+            return res.json({ success: true, message: 'Re-synced with existing tournament registration', name: existing.getName() });
         }
+        return res.status(400).json({ error: 'Player already exists' });
     }
 
     if (!isComputer) {
@@ -889,7 +892,7 @@ app.post('/api/register', (req, res) => {
 
     tournament.registerPlayer(name, isComputer || false, level !== undefined ? level : null, browserId || null, clientIP, initialElo);
     console.log(`Player registered: ${name} from IP: ${clientIP}`);
-    res.json({ success: true, message: 'Player registered' });
+    res.json({ success: true, message: 'Player registered', name: name });
 });
 
 // Reset tournament
@@ -1029,8 +1032,10 @@ app.post('/api/start', (req, res) => {
                 // Clear all games immediately when tournament ends
                 activeGames.clear();
                 console.log('All active games cleared.');
-                recordTournamentResults();
             }
+
+            recordTournamentResults().catch(err => console.error('[TOURNAMENT_RESULTS] Error:', err));
+            saveState();
 
             clearInterval(tournamentMonitorInterval);
             tournamentMonitorInterval = null;
@@ -1176,6 +1181,12 @@ app.post('/api/start', (req, res) => {
                     // If offer is targeted, must be the target
                     if (offer.targets && offer.targets.length > 0 && !offer.targets.includes('Any')) {
                         return offer.targets.includes(p.getName());
+                    }
+
+                    // Check if CPU just left a game within the 10-second priority window
+                    const lastGameEnd = p.getLastGameEndTime ? p.getLastGameEndTime() : (p.lastGameEndTime || 0);
+                    if (lastGameEnd > 0 && (now - lastGameEnd < HUMAN_PRIORITY_DELAY)) {
+                        return false;
                     }
 
                     return true;
@@ -1651,6 +1662,8 @@ function parseTimeControl(input, inputIncrement = 0) {
 // Start server on 0.0.0.0 for LAN access
 async function startServer() {
     if (typeof connectDB === 'function') await connectDB();
+    await accountStore.init(db);
+    if (typeof loadState === 'function') await loadState();
 
     app.listen(PORT, '0.0.0.0', () => {
         console.log(`\n╔══════════════════════════════════════════════════════════════╗`);

@@ -20,6 +20,14 @@ class TournamentAI {
             return { shouldAccept: false, reason: 'Opponent not found' };
         }
 
+        // Computers must wait 10 seconds after leaving a game before accepting an offer
+        if (player.isComputerPlayer && player.isComputerPlayer()) {
+            const lastEnd = player.getLastGameEndTime ? player.getLastGameEndTime() : (player.lastGameEndTime || 0);
+            if (lastEnd > 0 && (Date.now() - lastEnd < 10000)) {
+                return { shouldAccept: false, reason: 'Post-game cooldown active', expectedPoints: 0 };
+            }
+        }
+
         // Get tournament state
         const remainingTime = this.tournament.getRemainingTime();
         const players = this.tournament.getPlayers();

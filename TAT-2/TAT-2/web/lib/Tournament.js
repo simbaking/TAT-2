@@ -8,10 +8,23 @@ class Tournament {
         this.durationLimit = 0;
         this.allowVariants = true;
         this.allowedVariants = ['standard', 'freestyle', 'kungfu', 'crazyhouse', 'kingofthehill', 'atomic']; // Specific allowed variants
+        this.gamesCompleted = 0;
+        this.resultsRecorded = false;
+        this.onGameResultRecorded = null;
     }
 
     registerPlayer(name, isComputer = false, level = null, browserId = null, clientIP = null, initialElo = null) {
         this.players.push(new Player(name, isComputer, level, browserId, clientIP, initialElo));
+    }
+
+    unregisterPlayer(name) {
+        if (!name) return false;
+        const lower = name.toLowerCase();
+        const player = this.players.find(p => p.getName().toLowerCase() === lower);
+        if (!player || player.isBusy()) return false;
+        if (typeof player.destroyEngine === 'function') player.destroyEngine();
+        this.players = this.players.filter(p => p !== player);
+        return true;
     }
 
     getPlayerByBrowserId(browserId) {
@@ -30,6 +43,8 @@ class Tournament {
         this.durationLimit = durationMillis;
         this.allowVariants = allowVariants;
         this.allowedVariants = allowedVariants;
+        this.gamesCompleted = 0;
+        this.resultsRecorded = false;
         this.isRunning = true;
 
         // Verbose logging for timer debugging
@@ -162,10 +177,13 @@ class Tournament {
 
         if (!p1 || !p2) {
             console.error('One or both players not found');
-            return;
+            return [];
         }
 
-        const isDraw = !winnerName;
+        this.gamesCompleted = (this.gamesCompleted || 0) + 1;
+
+        const isDraw = !winnerName || winnerName === 'draw';
+        const winnerObj = (!isDraw && winnerName) ? this.getPlayerByName(winnerName) : null;
 
         // 1. Calculate Score Multipliers (BEFORE ELO updates)
         const durationMult = this.getDurationMultiplier(duration);
@@ -203,21 +221,34 @@ class Tournament {
             }
         }
 
-        // 2. Calculate and Apply ELO adjustments
+        // 2. Calculate and Apply ELO adjustments using pre-game ELOs
+        const humanResults = [];
         if (!p1.isComputerPlayer() || !p2.isComputerPlayer()) {
-            const p1Score = isDraw ? 0.5 : (winnerName === player1Name ? 1 : 0);
-            const p2Score = isDraw ? 0.5 : (winnerName === player2Name ? 1 : 0);
+            const p1StartElo = p1.getElo();
+            const p2StartElo = p2.getElo();
+            const p1Score = isDraw ? 0.5 : (winnerObj === p1 ? 1 : 0);
+            const p2Score = isDraw ? 0.5 : (winnerObj === p2 ? 1 : 0);
 
             if (!p1.isComputerPlayer()) {
-                const eloChange = this.calculateEloChange(p1.getElo(), p2.getElo(), p1Score, duration);
+                const eloChange = this.calculateEloChange(p1StartElo, p2StartElo, p1Score, duration);
                 p1.adjustElo(eloChange);
-                console.log(`${p1.getName()} ELO: ${p1.getElo() - eloChange} → ${p1.getElo()} (${eloChange >= 0 ? '+' : ''}${eloChange})`);
+                console.log(`${p1.getName()} ELO: ${p1StartElo} → ${p1.getElo()} (${eloChange >= 0 ? '+' : ''}${eloChange})`);
+                humanResults.push({
+                    name: p1.getName(),
+                    eloChange,
+                    outcome: isDraw ? 'draw' : (winnerObj === p1 ? 'win' : 'loss')
+                });
             }
 
             if (!p2.isComputerPlayer()) {
-                const eloChange = this.calculateEloChange(p2.getElo(), p1.getElo(), p2Score, duration);
+                const eloChange = this.calculateEloChange(p2StartElo, p1StartElo, p2Score, duration);
                 p2.adjustElo(eloChange);
-                console.log(`${p2.getName()} ELO: ${p2.getElo() - eloChange} → ${p2.getElo()} (${eloChange >= 0 ? '+' : ''}${eloChange})`);
+                console.log(`${p2.getName()} ELO: ${p2StartElo} → ${p2.getElo()} (${eloChange >= 0 ? '+' : ''}${eloChange})`);
+                humanResults.push({
+                    name: p2.getName(),
+                    eloChange,
+                    outcome: isDraw ? 'draw' : (winnerObj === p2 ? 'win' : 'loss')
+                });
             }
         }
 
@@ -227,6 +258,14 @@ class Tournament {
 
         if (p1Log) console.log(p1Log);
         if (p2Log) console.log(p2Log);
+
+        if (humanResults.length > 0 && typeof this.onGameResultRecorded === 'function') {
+            Promise.resolve(this.onGameResultRecorded(humanResults)).catch(err => {
+                console.error('[Tournament] Error in onGameResultRecorded:', err);
+            });
+        }
+
+        return humanResults;
     }
 
     getRemainingTime() {
@@ -242,6 +281,8 @@ class Tournament {
         this.isRunning = false;
         this.startTime = null;
         this.durationLimit = 0;
+        this.gamesCompleted = 0;
+        this.resultsRecorded = false;
         this.allowVariants = true;
         this.allowedVariants = ['standard', 'freestyle', 'kungfu', 'crazyhouse', 'kingofthehill', 'atomic'];
         console.log('Tournament reset (scores cleared, players preserved).');
@@ -252,6 +293,8 @@ class Tournament {
             isRunning: this.isRunning,
             startTime: this.startTime,
             durationLimit: this.durationLimit,
+            gamesCompleted: this.gamesCompleted || 0,
+            resultsRecorded: Boolean(this.resultsRecorded),
             allowVariants: this.allowVariants,
             allowedVariants: this.allowedVariants
         };
@@ -267,6 +310,8 @@ class Tournament {
         tournament.isRunning = data.isRunning;
         tournament.startTime = data.startTime;
         tournament.durationLimit = data.durationLimit;
+        tournament.gamesCompleted = Number(data.gamesCompleted) || 0;
+        tournament.resultsRecorded = Boolean(data.resultsRecorded);
         tournament.allowVariants = data.allowVariants;
         tournament.allowedVariants = data.allowedVariants;
 

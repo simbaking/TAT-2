@@ -6,6 +6,7 @@ class Player {
         this.level = level;
         this.busy = false;
         this.activeGameId = null;
+        this.lastGameEndTime = null;
         this.browserId = browserId;  // Persistent browser association for humans
         this.clientIP = clientIP;    // IP address for LAN multiplayer
 
@@ -50,8 +51,19 @@ class Player {
     }
 
     setBusy(busy, gameId = null) {
+        if (this.busy && !busy) {
+            this.lastGameEndTime = Date.now();
+        }
         this.busy = busy;
         this.activeGameId = busy ? gameId : null;
+    }
+
+    getLastGameEndTime() {
+        return this.lastGameEndTime || 0;
+    }
+
+    setLastGameEndTime(time = Date.now()) {
+        this.lastGameEndTime = time;
     }
 
     getActiveGameId() {
@@ -121,7 +133,8 @@ class Player {
             elo: this.elo,
             eliminated: this.eliminated,
             timeLeft: this.timeLeft,
-            eliminationPosition: this.eliminationPosition
+            eliminationPosition: this.eliminationPosition,
+            lastGameEndTime: this.lastGameEndTime
         };
     }
 
@@ -134,6 +147,7 @@ class Player {
         player.eliminated = data.eliminated;
         player.timeLeft = data.timeLeft;
         player.eliminationPosition = data.eliminationPosition;
+        player.lastGameEndTime = data.lastGameEndTime || null;
         return player;
     }
 }

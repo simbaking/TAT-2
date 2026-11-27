@@ -20,6 +20,7 @@ function setHTML(el, html) {
 
 // DOM elements
 const registerForm = document.getElementById('register-form');
+const defaultRegisterBtn = document.getElementById('default-register-btn');
 const startForm = document.getElementById('start-form');
 const gameForm = document.getElementById('game-form');
 const createOfferForm = document.getElementById('create-offer-form');
@@ -177,16 +178,15 @@ if (allowVariantsCheckbox && variantSelectionPanel) {
 
 // Format time
 function formatTime(totalMs) {
-    const hours = Math.floor(totalMs / 3600000);
-    const minutes = Math.floor((totalMs % 3600000) / 60000);
-    const seconds = Math.floor((totalMs % 60000) / 1000);
+    const safeMs = Math.max(0, totalMs || 0);
+    const hours = Math.floor(safeMs / 3600000);
+    const minutes = Math.floor((safeMs % 3600000) / 60000);
+    const seconds = Math.floor((safeMs % 60000) / 1000);
 
-    const parts = [];
-    if (hours > 0) parts.push(`${hours}h`);
-    if (minutes > 0 || hours > 0) parts.push(`${minutes}m`);
-    parts.push(`${seconds}s`);
-
-    return parts.join(' ');
+    if (hours > 0) {
+        return `${hours}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+    }
+    return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 }
 
 function formatScore(totalMs) {
@@ -298,7 +298,10 @@ async function updateStatus() {
                 console.log('[Tournament End] Showing celebration!');
                 celebrationShown = true;
                 wasTournamentRunning = false;
-                showCelebration(data.players);
+                showCelebration(data.players, data.config ? data.config.mode : 'legacy');
+                if (typeof refreshAllTimeLeaderboard === 'function') {
+                    setTimeout(refreshAllTimeLeaderboard, 1200);
+                }
             }
         }
 
@@ -313,6 +316,9 @@ async function updateStatus() {
                 sortedPlayers.sort((a, b) => {
                     if (a.eliminated && !b.eliminated) return 1;
                     if (!a.eliminated && b.eliminated) return -1;
+                    if (a.eliminated && b.eliminated && a.eliminationPosition && b.eliminationPosition) {
+                        return a.eliminationPosition - b.eliminationPosition;
+                    }
                     return b.timeLeft - a.timeLeft;
                 });
             } else {
@@ -740,6 +746,7 @@ registerForm.addEventListener('submit', async (e) => {
             playerNameInput.value = '';
             isComputerCheckbox.checked = false;
             computerLevelSelect.disabled = true;
+            if (typeof updateAuthUI === 'function') updateAuthUI();
             // Wait a moment for server to update before fetching status
             setTimeout(updateStatus, 300);
         } else {
@@ -756,6 +763,72 @@ registerForm.addEventListener('submit', async (e) => {
         showMessage('Error registering player', 'error');
     }
 });
+
+// Default register: six lowest CPU levels (-1 to 2, including -0.5 and 0.5)
+const DEFAULT_CPU_LEVELS = [-1, -0.5, 0, 0.5, 1, 2];
+
+if (defaultRegisterBtn) {
+    defaultRegisterBtn.addEventListener('click', async () => {
+        const originalText = defaultRegisterBtn.textContent;
+        defaultRegisterBtn.disabled = true;
+        defaultRegisterBtn.textContent = 'Registering...';
+
+        let registeredCount = 0;
+        let skippedCount = 0;
+        const errors = [];
+
+        try {
+            for (const level of DEFAULT_CPU_LEVELS) {
+                const name = `cpu ${level}`;
+                try {
+                    const response = await fetch(`${API_URL}/api/register`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name, isComputer: true, level, browserId: null })
+                    });
+
+                    const data = await response.json();
+
+                    if (response.ok) {
+                        registeredCount++;
+                    } else if (response.status === 400 && data.error === 'Player already exists') {
+                        skippedCount++;
+                    } else {
+                        errors.push(`${name}: ${data.error || 'Failed to register'}`);
+                    }
+                } catch (error) {
+                    errors.push(`${name}: Network error`);
+                }
+            }
+
+            if (registeredCount > 0) {
+                const summaryParts = [
+                    `Registered ${registeredCount} default CPU player${registeredCount === 1 ? '' : 's'}`
+                ];
+                if (skippedCount > 0) {
+                    summaryParts.push(`${skippedCount} already registered`);
+                }
+                if (errors.length > 0) {
+                    summaryParts.push(`${errors.length} failed`);
+                }
+                showMessage(
+                    summaryParts.length > 1
+                        ? `${summaryParts[0]} (${summaryParts.slice(1).join(', ')})`
+                        : `${summaryParts[0]} (cpu -1 to cpu 2)`,
+                    errors.length > 0 ? 'error' : 'success'
+                );
+                await updateStatus();
+            } else if (skippedCount === DEFAULT_CPU_LEVELS.length) {
+                showMessage('All 6 default CPU players are already registered', 'error');
+            } else {
+                showMessage(errors[0] || 'Error registering default CPU players', 'error');
+            }
+        } finally {
+            defaultRegisterBtn.disabled = false;
+            defaultRegisterBtn.textContent = originalText;
+        }
+    });
+}
 
 // Start tournament
 if (startForm) {
@@ -807,6 +880,11 @@ if (startForm) {
             console.log('Start tournament response:', data);
 
             if (response.ok) {
+                closeCelebration();
+                celebrationShown = false;
+                wasTournamentRunning = true;
+                openedGames.clear();
+                sessionStorage.setItem('openedGames', '[]');
                 showMessage(data.message, 'success');
                 updateStatus();
             } else {
@@ -1052,14 +1130,6 @@ if (resetBtn) {
     });
 }
 
-// Format time helper
-function formatTime(ms) {
-    const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-}
-
 // Clear Scores button handler
 const clearScoresBtn = document.getElementById('clear-scores-btn');
 if (clearScoresBtn) {
@@ -1096,14 +1166,24 @@ const celebrationClose = document.getElementById('celebration-close');
 const confettiContainer = document.getElementById('confetti-container');
 
 // Show celebration modal with results
-function showCelebration(players) {
+function showCelebration(players, mode = 'legacy') {
     if (!celebrationModal || !celebrationResults) {
         console.error('Celebration modal elements not found');
         return;
     }
 
-    // Sort players by score
-    const sortedPlayers = [...players].sort((a, b) => b.score - a.score);
+    // Sort players appropriately for survival vs legacy mode
+    const sortedPlayers = [...players].sort((a, b) => {
+        if (mode === 'survival') {
+            if (a.eliminated && !b.eliminated) return 1;
+            if (!a.eliminated && b.eliminated) return -1;
+            if (a.eliminated && b.eliminated && a.eliminationPosition && b.eliminationPosition) {
+                return a.eliminationPosition - b.eliminationPosition;
+            }
+            return (b.timeLeft || 0) - (a.timeLeft || 0);
+        }
+        return b.score - a.score;
+    });
 
     if (sortedPlayers.length < 2) {
         console.log('Not enough players for celebration');
@@ -1218,23 +1298,66 @@ if (celebrationModal) {
     });
 }
 
-// ================= Auth Logic =================
+// ================= Auth & Permanent Leaderboard Logic =================
 let authToken = localStorage.getItem('authToken');
 let authUsername = localStorage.getItem('authUsername');
 let authElo = localStorage.getItem('authElo');
 if (authElo === 'null' || authElo === 'undefined') authElo = null;
+let authStats = null;
+try {
+    const rawStats = localStorage.getItem('authStats');
+    if (rawStats) authStats = JSON.parse(rawStats);
+} catch (e) {
+    authStats = null;
+}
+
+let cachedAllTimeLeaderboard = [];
+
+function escapeHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 function updateAuthUI() {
     const loginContainer = document.getElementById('login-form-container');
     const loggedInContainer = document.getElementById('logged-in-container');
-    
+    if (!loginContainer || !loggedInContainer) return;
+
     if (authToken && authUsername) {
         loginContainer.style.display = 'none';
         loggedInContainer.style.display = 'block';
         document.getElementById('logged-in-username').textContent = authUsername;
-        document.getElementById('logged-in-elo').textContent = authElo || '400';
-        document.getElementById('account-btn').textContent = `👤 ${authUsername}`;
-        
+        const displayElo = authStats && typeof authStats.elo === 'number'
+            ? Math.round(authStats.elo)
+            : Math.round(Number(authElo) || 400);
+        document.getElementById('logged-in-elo').textContent = displayElo;
+
+        const twinsEl = document.getElementById('logged-in-twins');
+        const wldEl = document.getElementById('logged-in-wld');
+        const avgPosEl = document.getElementById('logged-in-avgpos');
+        if (twinsEl) {
+            const tw = authStats ? (authStats.tournamentWins || 0) : 0;
+            const tp = authStats ? (authStats.tournamentsPlayed || 0) : 0;
+            twinsEl.textContent = `${tw} / ${tp}`;
+        }
+        if (wldEl) {
+            const w = authStats ? (authStats.gamesWon || 0) : 0;
+            const l = authStats ? (authStats.gamesLost || 0) : 0;
+            const d = authStats ? (authStats.gamesDrawn || 0) : 0;
+            wldEl.textContent = `${w}-${l}-${d}`;
+        }
+        if (avgPosEl) {
+            avgPosEl.textContent = (authStats && authStats.avgEndingPosition !== null && authStats.avgEndingPosition !== undefined)
+                ? authStats.avgEndingPosition.toFixed(1)
+                : '-';
+        }
+
+        document.getElementById('account-btn').textContent = `👤 ${authUsername} (${displayElo})`;
+
         // Update registration form if not computer
         if (!isComputerCheckbox.checked) {
             playerNameInput.value = authUsername;
@@ -1247,11 +1370,62 @@ function updateAuthUI() {
         loginContainer.style.display = 'block';
         loggedInContainer.style.display = 'none';
         document.getElementById('account-btn').textContent = 'Account 👤';
-        
+
         playerNameInput.readOnly = false;
-        if (!isComputerCheckbox.checked && playerNameInput.value === authUsername) {
-            playerNameInput.value = '';
+    }
+}
+
+function saveAuthSession(data) {
+    authToken = data.token;
+    authUsername = data.username;
+    authElo = data.elo;
+    authStats = data.stats || null;
+    localStorage.setItem('authToken', authToken);
+    localStorage.setItem('authUsername', authUsername);
+    localStorage.setItem('authElo', authElo);
+    if (authStats) {
+        localStorage.setItem('authStats', JSON.stringify(authStats));
+    }
+    updateAuthUI();
+}
+
+function clearAuthSession() {
+    authToken = null;
+    authUsername = null;
+    authElo = null;
+    authStats = null;
+    localStorage.removeItem('authToken');
+    localStorage.removeItem('authUsername');
+    localStorage.removeItem('authElo');
+    localStorage.removeItem('authStats');
+    playerNameInput.value = '';
+    updateAuthUI();
+}
+
+async function syncCurrentAccount() {
+    if (!authToken) return;
+    try {
+        const res = await fetch(`${API_URL}/api/me`, {
+            headers: { 'Authorization': `Bearer ${authToken}` }
+        });
+        if (res.status === 401) {
+            clearAuthSession();
+            return;
         }
+        if (res.ok) {
+            const data = await res.json();
+            if (data && data.success) {
+                authUsername = data.username;
+                authElo = data.elo;
+                authStats = data.stats || authStats;
+                localStorage.setItem('authUsername', authUsername);
+                localStorage.setItem('authElo', authElo);
+                if (authStats) localStorage.setItem('authStats', JSON.stringify(authStats));
+                updateAuthUI();
+            }
+        }
+    } catch (err) {
+        console.error('Error syncing account:', err);
     }
 }
 
@@ -1260,25 +1434,22 @@ async function handleSignup() {
     const passwordInput = document.getElementById('auth-password');
     const username = usernameInput.value;
     const password = passwordInput.value;
-    
+
     try {
-        const res = await fetch('/api/signup', {
+        const res = await fetch(`${API_URL}/api/signup`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password })
+            body: JSON.stringify({ username, password, browserId: getBrowserId() })
         });
         const data = await res.json();
         if (data.success) {
-            authToken = data.token;
-            authUsername = data.username;
-            authElo = data.elo;
-            localStorage.setItem('authToken', authToken);
-            localStorage.setItem('authUsername', authUsername);
-            localStorage.setItem('authElo', authElo);
-            updateAuthUI();
+            saveAuthSession(data);
             usernameInput.value = '';
             passwordInput.value = '';
-            showMessage('Signup successful!', 'success');
+            const menu = document.getElementById('account-menu');
+            if (menu) menu.classList.remove('show');
+            showMessage(`Account "${data.username}" created! Shared across TAT & TAT 2.`, 'success');
+            refreshAllTimeLeaderboard();
         } else {
             showMessage(data.error || 'Signup failed', 'error');
         }
@@ -1293,26 +1464,24 @@ async function handleLogin() {
     const passwordInput = document.getElementById('auth-password');
     const username = usernameInput.value;
     const password = passwordInput.value;
-    
+
     try {
         const browserId = getBrowserId();
-        const res = await fetch('/api/login', {
+        const res = await fetch(`${API_URL}/api/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username, password, browserId })
         });
         const data = await res.json();
         if (data.success) {
-            authToken = data.token;
-            authUsername = data.username;
-            authElo = data.elo;
-            localStorage.setItem('authToken', authToken);
-            localStorage.setItem('authUsername', authUsername);
-            localStorage.setItem('authElo', authElo);
-            updateAuthUI();
+            saveAuthSession(data);
             usernameInput.value = '';
             passwordInput.value = '';
-            showMessage('Login successful!', 'success');
+            const menu = document.getElementById('account-menu');
+            if (menu) menu.classList.remove('show');
+            showMessage(`Welcome back, ${data.username}!`, 'success');
+            refreshAllTimeLeaderboard();
+            updateStatus();
         } else {
             showMessage(data.error || 'Login failed', 'error');
         }
@@ -1325,7 +1494,7 @@ async function handleLogin() {
 async function handleLogout() {
     if (authToken) {
         try {
-            await fetch('/api/logout', {
+            await fetch(`${API_URL}/api/logout`, {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${authToken}` }
             });
@@ -1333,14 +1502,127 @@ async function handleLogout() {
             console.error('Logout error:', e);
         }
     }
-    authToken = null;
-    authUsername = null;
-    authElo = null;
-    localStorage.removeItem('authToken');
-    localStorage.removeItem('authUsername');
-    localStorage.removeItem('authElo');
-    updateAuthUI();
+    if (myPlayerName && authUsername && myPlayerName.toLowerCase() === authUsername.toLowerCase()) {
+        localStorage.removeItem(STORAGE_KEY);
+        myPlayerName = null;
+    }
+    clearAuthSession();
+    const menu = document.getElementById('account-menu');
+    if (menu) menu.classList.remove('show');
     showMessage('Logged out', 'success');
+    refreshAllTimeLeaderboard();
+    updateStatus();
+}
+
+function sortLeaderboardEntries(entries, sortBy = 'elo') {
+    const copy = [...entries];
+    copy.sort((a, b) => {
+        if (sortBy === 'tournamentWins') {
+            if ((b.tournamentWins || 0) !== (a.tournamentWins || 0)) return (b.tournamentWins || 0) - (a.tournamentWins || 0);
+            if ((b.tournamentsPlayed || 0) !== (a.tournamentsPlayed || 0)) return (b.tournamentsPlayed || 0) - (a.tournamentsPlayed || 0);
+        } else if (sortBy === 'gamesWon') {
+            if ((b.gamesWon || 0) !== (a.gamesWon || 0)) return (b.gamesWon || 0) - (a.gamesWon || 0);
+        } else if (sortBy === 'avgPos') {
+            const aHas = a.avgEndingPosition !== null && a.avgEndingPosition !== undefined;
+            const bHas = b.avgEndingPosition !== null && b.avgEndingPosition !== undefined;
+            if (aHas && !bHas) return -1;
+            if (!aHas && bHas) return 1;
+            if (aHas && bHas && a.avgEndingPosition !== b.avgEndingPosition) {
+                return a.avgEndingPosition - b.avgEndingPosition;
+            }
+        }
+        if ((b.elo || 0) !== (a.elo || 0)) return (b.elo || 0) - (a.elo || 0);
+        if ((b.tournamentWins || 0) !== (a.tournamentWins || 0)) return (b.tournamentWins || 0) - (a.tournamentWins || 0);
+        if ((b.gamesWon || 0) !== (a.gamesWon || 0)) return (b.gamesWon || 0) - (a.gamesWon || 0);
+        return String(a.username || '').localeCompare(String(b.username || ''));
+    });
+    return copy;
+}
+
+function buildLeaderboardTableHTML(entries) {
+    if (!entries || entries.length === 0) {
+        return '<p class="empty-state">No accounts registered yet — click Account 👤 to create one!</p>';
+    }
+
+    let html = '<table class="alltime-table"><thead><tr>' +
+        '<th>#</th>' +
+        '<th>Player</th>' +
+        '<th class="num">Elo</th>' +
+        '<th class="num" title="1st Place Wins / Tournaments Played">🏆 Wins</th>' +
+        '<th class="num" title="Games Won - Lost - Drawn">W-L-D</th>' +
+        '<th class="num" title="Average Tournament Ending Position">Avg Pos</th>' +
+        '</tr></thead><tbody>';
+
+    entries.forEach((user, index) => {
+        const medal = index === 0 ? '🥇 ' : index === 1 ? '🥈 ' : index === 2 ? '🥉 ' : '';
+        const isMe = authUsername && user.username && user.username.toLowerCase() === authUsername.toLowerCase();
+        const rowClass = isMe ? ' class="alltime-row-me"' : '';
+        const youTag = isMe ? ' <span class="you-pill">You</span>' : '';
+        const tWins = user.tournamentWins || 0;
+        const tPlayed = user.tournamentsPlayed || 0;
+        const w = user.gamesWon || 0;
+        const l = user.gamesLost || 0;
+        const d = user.gamesDrawn || 0;
+        const avgPosText = (user.avgEndingPosition !== null && user.avgEndingPosition !== undefined)
+            ? user.avgEndingPosition.toFixed(1)
+            : '-';
+
+        html += `<tr${rowClass}>` +
+            `<td class="rank-cell">${medal}#${index + 1}</td>` +
+            `<td class="user-cell">${escapeHtml(user.username)}${youTag}</td>` +
+            `<td class="num elo-cell">${Math.round(user.elo || 400)}</td>` +
+            `<td class="num">${tWins} <span class="muted-sub">/ ${tPlayed}</span></td>` +
+            `<td class="num">${w}-${l}-${d}</td>` +
+            `<td class="num">${avgPosText}</td>` +
+            `</tr>`;
+    });
+
+    html += '</tbody></table>';
+    return html;
+}
+
+function renderAllTimeLeaderboardCard() {
+    const cardContainer = document.getElementById('alltime-leaderboard');
+    if (!cardContainer) return;
+    const sortSelect = document.getElementById('alltime-sort');
+    const sortBy = sortSelect ? sortSelect.value : 'elo';
+    const sorted = sortLeaderboardEntries(cachedAllTimeLeaderboard, sortBy);
+    setHTML(cardContainer, buildLeaderboardTableHTML(sorted));
+}
+
+async function refreshAllTimeLeaderboard() {
+    try {
+        const res = await fetch(`${API_URL}/api/leaderboard`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!Array.isArray(data)) return;
+
+        cachedAllTimeLeaderboard = data;
+
+        // Keep logged-in user's stats synced from the live leaderboard
+        if (authUsername) {
+            const me = data.find(u => u.username && u.username.toLowerCase() === authUsername.toLowerCase());
+            if (me) {
+                authElo = me.elo;
+                authStats = me;
+                localStorage.setItem('authElo', authElo);
+                localStorage.setItem('authStats', JSON.stringify(authStats));
+                updateAuthUI();
+            }
+        }
+
+        renderAllTimeLeaderboardCard();
+
+        // Also update modal if currently open
+        const modal = document.getElementById('leaderboard-modal');
+        const modalList = document.getElementById('leaderboard-list');
+        if (modal && modal.style.display === 'flex' && modalList) {
+            const sortedByElo = sortLeaderboardEntries(cachedAllTimeLeaderboard, 'elo');
+            modalList.innerHTML = buildLeaderboardTableHTML(sortedByElo);
+        }
+    } catch (e) {
+        console.error('Error refreshing permanent leaderboard:', e);
+    }
 }
 
 async function openLeaderboard() {
@@ -1348,44 +1630,26 @@ async function openLeaderboard() {
     const list = document.getElementById('leaderboard-list');
     list.innerHTML = 'Loading...';
     modal.style.display = 'flex';
-    
-    try {
-        const res = await fetch('/api/leaderboard');
-        const data = await res.json();
-        
-        if (data.length === 0) {
-            list.innerHTML = '<p style="text-align:center;">No users registered yet.</p>';
-            return;
-        }
-        
-        let html = '<table style="width:100%; border-collapse: collapse;">';
-        html += '<tr style="border-bottom: 1px solid var(--border-color);"><th style="text-align:left; padding:5px;">Rank</th><th style="text-align:left; padding:5px;">Username</th><th style="text-align:center; padding:5px;">Avg End Pos</th><th style="text-align:right; padding:5px;">Elo</th></tr>';
-        
-        data.forEach((user, index) => {
-            const rowStyle = index % 2 === 0 ? 'background: rgba(0,0,0,0.1);' : '';
-            const avgPosText = user.avgEndingPosition !== null ? user.avgEndingPosition.toFixed(1) : '-';
-            html += `<tr style="${rowStyle}">
-                <td style="padding:5px;">#${index + 1}</td>
-                <td style="padding:5px; font-weight:bold;">${user.username}</td>
-                <td style="padding:5px; text-align:center;">${avgPosText}</td>
-                <td style="padding:5px; text-align:right;">${Math.round(user.elo)}</td>
-            </tr>`;
-        });
-        html += '</table>';
-        list.innerHTML = html;
-        
-    } catch (e) {
-        console.error(e);
-        list.innerHTML = 'Error loading leaderboard.';
-    }
+
+    await refreshAllTimeLeaderboard();
+    const sorted = sortLeaderboardEntries(cachedAllTimeLeaderboard, 'elo');
+    list.innerHTML = buildLeaderboardTableHTML(sorted);
 }
 
 function closeLeaderboard() {
     document.getElementById('leaderboard-modal').style.display = 'none';
 }
 
-// Call updateAuthUI on load
+const allTimeSortSelect = document.getElementById('alltime-sort');
+if (allTimeSortSelect) {
+    allTimeSortSelect.addEventListener('change', renderAllTimeLeaderboardCard);
+}
+
+// Call updateAuthUI, sync session, and start permanent leaderboard polling
 updateAuthUI();
+syncCurrentAccount();
+refreshAllTimeLeaderboard();
+setInterval(refreshAllTimeLeaderboard, 10000);
 
 // Theme Toggle Logic
 function initTheme() {
