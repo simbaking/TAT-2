@@ -140,7 +140,8 @@ class ChessGame {
         this.moveHistory = [];
 
         // Time control
-        this.timeControlMs = this.timeControlMinutes * 60 * 1000;
+        const tc = Number(this.timeControlMinutes);
+        this.timeControlMs = (isNaN(tc) || tc <= 0 ? 10 : tc) * 60 * 1000;
         const inc = Number(this.incrementSeconds);
         this.incrementMs = (isNaN(inc) ? 0 : inc) * 1000;
 
@@ -513,11 +514,24 @@ class ChessGame {
     }
 
 
+    usesClocks() {
+        return !this.variantStrategies.some(s => typeof s.usesClocks === 'function' && !s.usesClocks());
+    }
+
     toJSON() {
+        const computerLevels = {};
+        for (const p of this.players) {
+            computerLevels[p.color] = this.computerPlayers[p.color] ? this.computerPlayers[p.color].level : null;
+        }
         return {
             gameId: this.gameId,
             player1: this.player1,
             player2: this.player2,
+            players: this.players,
+            turnOrder: this.turnOrder,
+            currentTurnIndex: this.currentTurnIndex,
+            eliminatedColors: Array.from(this.eliminatedColors || []),
+            playerElos: this.playerElos,
             player1Elo: this.player1Elo,
             player2Elo: this.player2Elo,
             variant: this.variant,
@@ -529,19 +543,26 @@ class ChessGame {
             timeStages: this.timeStages,
             startTime: this.startTime,
             isWhiteTurn: this.isWhiteTurn,
+            timeRemaining: { ...this.timeRemaining },
             whiteTimeRemaining: this.whiteTimeRemaining,
             blackTimeRemaining: this.blackTimeRemaining,
             lastMoveTime: this.lastMoveTime,
             board: this.board.toJSON(),
-            moveHistory: this.moveHistory, // Simplified: just arrays? or do we need special handling? It's array of objects/strings.
-            capturedByWhite: this.capturedByWhite, // Objects?
+            moveHistory: this.moveHistory,
+            capturedPieces: this.capturedPieces,
+            capturedByWhite: this.capturedByWhite,
             capturedByBlack: this.capturedByBlack,
+            reserves: this.reserves,
+            playerTypes: { ...this.playerTypes },
             whitePlayerType: this.whitePlayerType,
             blackPlayerType: this.blackPlayerType,
             isComputerThinking: this.isComputerThinking,
             isGameOver: this.isGameOver,
             winner: this.winner,
             termination: this.termination,
+            kingMoved: { ...this.kingMoved },
+            kingsideRookMoved: { ...this.kingsideRookMoved },
+            queensideRookMoved: { ...this.queensideRookMoved },
             whiteKingMoved: this.whiteKingMoved,
             blackKingMoved: this.blackKingMoved,
             whiteKingsideRookMoved: this.whiteKingsideRookMoved,
@@ -549,69 +570,130 @@ class ChessGame {
             blackKingsideRookMoved: this.blackKingsideRookMoved,
             blackQueensideRookMoved: this.blackQueensideRookMoved,
             lastMove: this.lastMove,
-
-            // Save computer levels
-            computerLevels: {
-                white: this.computerPlayers.white ? this.computerPlayers.white.level : null,
-                black: this.computerPlayers.black ? this.computerPlayers.black.level : null
-            }
+            secretOptions: this.secretOptions || null,
+            computerLevels
         };
     }
 
-    static fromJSON(data, onGameOver) {
-        const cooldownSeconds = data.cooldownMs / 1000;
-        const timeControlMinutes = data.timeControlMs / 60 / 1000;
-        const incrementSeconds = data.incrementMs / 1000;
+    static fromJSON(data, onGameOver, options = {}) {
+        const cooldownSeconds = (data.cooldownMs || 10000) / 1000;
+        const timeControlMinutes = (data.timeControlMs || 600000) / 60 / 1000;
+        const incrementSeconds = (data.incrementMs || 0) / 1000;
 
-        const game = new ChessGame(
-            data.player1,
-            data.player2,
-            data.gameId,
-            timeControlMinutes,
-            onGameOver,
-            incrementSeconds,
-            data.timeStages,
-            data.variant,
-            data.startPos,
-            cooldownSeconds,
-            data.player1Elo,
-            data.player2Elo
-        );
+        let game;
+        if (Array.isArray(data.players) && data.players.length > 0) {
+            game = new ChessGame(
+                data.players,
+                data.gameId,
+                timeControlMinutes,
+                onGameOver,
+                incrementSeconds,
+                data.timeStages,
+                data.variant,
+                data.startPos,
+                cooldownSeconds,
+                data.playerElos || {}
+            );
+        } else {
+            game = new ChessGame(
+                data.player1,
+                data.player2,
+                data.gameId,
+                timeControlMinutes,
+                onGameOver,
+                incrementSeconds,
+                data.timeStages,
+                data.variant,
+                data.startPos,
+                cooldownSeconds,
+                data.player1Elo,
+                data.player2Elo
+            );
+        }
+
+        if (Array.isArray(data.turnOrder) && data.turnOrder.length > 0) {
+            game.turnOrder = [...data.turnOrder];
+        }
+        if (typeof data.currentTurnIndex === 'number') {
+            game.currentTurnIndex = data.currentTurnIndex;
+        } else if (typeof data.isWhiteTurn === 'boolean') {
+            game.isWhiteTurn = data.isWhiteTurn;
+        }
+        if (Array.isArray(data.eliminatedColors)) {
+            game.eliminatedColors = new Set(data.eliminatedColors);
+        }
 
         game.startPosId = data.startPosId;
         game.startTime = data.startTime;
-        game.isWhiteTurn = data.isWhiteTurn;
-        game.whiteTimeRemaining = data.whiteTimeRemaining;
-        game.blackTimeRemaining = data.blackTimeRemaining;
+        if (data.timeRemaining && typeof data.timeRemaining === 'object') {
+            game.timeRemaining = { ...game.timeRemaining, ...data.timeRemaining };
+        } else {
+            if (typeof data.whiteTimeRemaining === 'number') game.whiteTimeRemaining = data.whiteTimeRemaining;
+            if (typeof data.blackTimeRemaining === 'number') game.blackTimeRemaining = data.blackTimeRemaining;
+        }
         game.lastMoveTime = Date.now();
 
         game.board = Board.fromJSON(data.board);
-        game.moveHistory = data.moveHistory;
-        game.capturedByWhite = data.capturedByWhite;
-        game.capturedByBlack = data.capturedByBlack;
-        game.whitePlayerType = data.whitePlayerType;
-        game.blackPlayerType = data.blackPlayerType;
-        game.isComputerThinking = { white: false, black: false };
-        game.isGameOver = data.isGameOver;
+        game.moveHistory = data.moveHistory || [];
+        if (data.capturedPieces && typeof data.capturedPieces === 'object') {
+            game.capturedPieces = { ...game.capturedPieces, ...data.capturedPieces };
+        } else {
+            game.capturedByWhite = data.capturedByWhite || [];
+            game.capturedByBlack = data.capturedByBlack || [];
+        }
+        if (data.reserves && typeof data.reserves === 'object') {
+            game.reserves = { ...game.reserves, ...data.reserves };
+        }
+        if (data.playerTypes && typeof data.playerTypes === 'object') {
+            game.playerTypes = { ...game.playerTypes, ...data.playerTypes };
+        }
+        if (data.whitePlayerType) game.whitePlayerType = data.whitePlayerType;
+        if (data.blackPlayerType) game.blackPlayerType = data.blackPlayerType;
+        game.isComputerThinking = {};
+        for (const p of game.players) {
+            game.isComputerThinking[p.color] = false;
+        }
+        game.isGameOver = Boolean(data.isGameOver);
         game.winner = data.winner;
         game.termination = data.termination;
-        game.whiteKingMoved = data.whiteKingMoved;
-        game.blackKingMoved = data.blackKingMoved;
-        game.whiteKingsideRookMoved = data.whiteKingsideRookMoved;
-        game.whiteQueensideRookMoved = data.whiteQueensideRookMoved;
-        game.blackKingsideRookMoved = data.blackKingsideRookMoved;
-        game.blackQueensideRookMoved = data.blackQueensideRookMoved;
+        if (data.kingMoved && typeof data.kingMoved === 'object') {
+            game.kingMoved = { ...game.kingMoved, ...data.kingMoved };
+        } else {
+            game.whiteKingMoved = Boolean(data.whiteKingMoved);
+            game.blackKingMoved = Boolean(data.blackKingMoved);
+        }
+        if (data.kingsideRookMoved && typeof data.kingsideRookMoved === 'object') {
+            game.kingsideRookMoved = { ...game.kingsideRookMoved, ...data.kingsideRookMoved };
+        } else {
+            game.whiteKingsideRookMoved = Boolean(data.whiteKingsideRookMoved);
+            game.blackKingsideRookMoved = Boolean(data.blackKingsideRookMoved);
+        }
+        if (data.queensideRookMoved && typeof data.queensideRookMoved === 'object') {
+            game.queensideRookMoved = { ...game.queensideRookMoved, ...data.queensideRookMoved };
+        } else {
+            game.whiteQueensideRookMoved = Boolean(data.whiteQueensideRookMoved);
+            game.blackQueensideRookMoved = Boolean(data.blackQueensideRookMoved);
+        }
         game.lastMove = data.lastMove;
+        if (data.secretOptions) game.secretOptions = data.secretOptions;
 
-        if (data.whitePlayerType === 'computer' && data.computerLevels && data.computerLevels.white !== null) {
-            game.setPlayerType('white', 'computer', data.computerLevels.white);
-        }
-        if (data.blackPlayerType === 'computer' && data.computerLevels && data.computerLevels.black !== null) {
-            game.setPlayerType('black', 'computer', data.computerLevels.black);
+        const enginesByColor = (options && options.enginesByColor) || {};
+        for (const p of game.players) {
+            const color = p.color;
+            const pType = game.playerTypes[color] ||
+                (color === 'white' ? data.whitePlayerType : (color === 'black' ? data.blackPlayerType : 'human'));
+            const level = data.computerLevels ? data.computerLevels[color] : null;
+            if (pType === 'computer' && level !== null && level !== undefined) {
+                const injected = enginesByColor[color] ||
+                    (color === 'white' ? options.whiteEngine : null) ||
+                    (color === 'black' ? options.blackEngine : null) ||
+                    null;
+                game.setPlayerType(color, 'computer', level, injected);
+            }
         }
 
-        // Restore any running computers
-        if (!game.isGameOver) {
+        // Restore any running computers unless caller defers start
+        if (!game.isGameOver && !options.deferStart) {
             game.startGame();
         }
 
@@ -862,9 +944,8 @@ class ChessGame {
 
     checkTimeout() {
         if (this.isGameOver || this._cleanedUp) return false;
-        if (this.secretSetupPhase) return false;
-        if (this.variantStrategies.some(s => s.shouldToggleTurn && !s.shouldToggleTurn())) {
-            return false; // Real-time KungFu does not use per-turn clocks
+        if (this.secretSetupPhase || !this.usesClocks()) {
+            return false; // Real-time KungFu or setup phase does not use per-turn clocks
         }
 
         const now = Date.now();
@@ -908,6 +989,27 @@ class ChessGame {
 
     getCurrentPlayer() {
         return this.getCurrentPlayerName();
+    }
+
+    applyClockUpdateForMove(movingColor) {
+        if (!this.usesClocks()) return;
+        const timeSpent = Date.now() - this.lastMoveTime;
+        const color = movingColor || this.getCurrentColor();
+        const playerCount = Math.max(1, this.players.length);
+
+        if (typeof this.timeRemaining[color] === 'number') {
+            this.timeRemaining[color] = Math.max(0, this.timeRemaining[color] - timeSpent) + this.incrementMs;
+
+            if (this.timeStages && this.timeStages.length > 0) {
+                const moveCount = Math.ceil(this.moveHistory.length / playerCount);
+                const stage = this.timeStages.find(s => s.moves === moveCount);
+                if (stage && this.moveHistory.length % playerCount === (this.turnOrder.indexOf(color) + 1) % playerCount) {
+                    const addedMs = stage.minutes * 60000;
+                    this.timeRemaining[color] += addedMs;
+                    console.log(`[GAME] Added ${stage.minutes}m to ${color} at move ${moveCount}`);
+                }
+            }
+        }
     }
 
     executeMove(startX, startY, endX, endY, promotionPiece = 'queen', castlingSide = null) {
@@ -1105,25 +1207,9 @@ class ChessGame {
             this.lastMove = { startX, startY, endX, endY, piece: piece.type };
         }
 
-        // Add increment to the player who just moved
-        // Subtract time spent during the turn first
-        const timeSpent = Date.now() - this.lastMoveTime;
+        // Apply clock deduction, increment, and time stage bonuses
         const movingColor = piece ? piece.color : this.getCurrentColor();
-        const playerCount = Math.max(1, this.players.length);
-
-        if (typeof this.timeRemaining[movingColor] === 'number') {
-            this.timeRemaining[movingColor] = Math.max(0, this.timeRemaining[movingColor] - timeSpent) + this.incrementMs;
-
-            if (this.timeStages && this.timeStages.length > 0) {
-                const moveCount = Math.ceil(this.moveHistory.length / playerCount);
-                const stage = this.timeStages.find(s => s.moves === moveCount);
-                if (stage && this.moveHistory.length % playerCount === (this.turnOrder.indexOf(movingColor) + 1) % playerCount) {
-                    const addedMs = stage.minutes * 60000;
-                    this.timeRemaining[movingColor] += addedMs;
-                    console.log(`[GAME] Added ${stage.minutes}m to ${movingColor} at move ${moveCount}`);
-                }
-            }
-        }
+        this.applyClockUpdateForMove(movingColor);
 
         if (this.variantStrategies.some(s => s.shouldToggleTurn && !s.shouldToggleTurn())) {
             this.lastMoveTime = Date.now();
@@ -1331,10 +1417,10 @@ class ChessGame {
                         const divisor = this.variantStrategies.some(s => s.hasCooldowns && s.hasCooldowns()) ? 1000 : 250;
                         let thinkDelay;
                         if (computer.level === -1) {
-                            thinkDelay = Math.min(2000, Math.max(150, Math.floor(currentTimeRemaining / divisor) * 2) + 400);
+                            thinkDelay = Math.min(3000, Math.max(150, Math.floor(currentTimeRemaining / divisor) * 2) + 400);
                         } else {
                             const consistencyTime = Math.max(50, Math.floor(currentTimeRemaining / divisor));
-                            thinkDelay = Math.min(1500, Math.max(200, consistencyTime));
+                            thinkDelay = Math.min(2500, Math.max(200, consistencyTime));
                         }
                         console.log(`[COMPUTER] Level ${computer.level}: Selected move ${bestMove}, thinking for ${thinkDelay}ms`);
 
@@ -1894,9 +1980,9 @@ class ChessGame {
     }
 
     getState(playerName = null) {
-        const isTurnBased = !this.variantStrategies.some(s => s.shouldToggleTurn && !s.shouldToggleTurn());
+        const usesClocks = this.usesClocks();
         const activeColor = this.getCurrentColor();
-        const timeSpent = (!this.isGameOver && !this.secretSetupPhase && isTurnBased) ? (Date.now() - this.lastMoveTime) : 0;
+        const timeSpent = (!this.isGameOver && !this.secretSetupPhase && usesClocks) ? (Date.now() - this.lastMoveTime) : 0;
 
         const currentTimes = {};
         for (const p of this.players) {
@@ -1926,6 +2012,7 @@ class ChessGame {
             timeRemaining: currentTimes,
             whiteTimeRemaining: Math.max(0, currentWhiteTime),
             blackTimeRemaining: Math.max(0, currentBlackTime),
+            usesClocks,
             timeControl: this.timeControlMs / 60000,
             increment: this.incrementMs / 1000,
             drawOfferedBy: this.drawOfferedBy,
@@ -2044,12 +2131,16 @@ class ChessGame {
             const comp = this.computerPlayers[color];
             if (!comp) continue;
             if (this.computerPlayers[`${color}IsShared`]) {
-                // Persistent engine — stop any ongoing search/ponder but keep the worker alive
+                // Persistent engine — reset per-game state while keeping the worker alive
                 console.log(`[GAME] Stopping ${color} engine search (shared — worker stays alive)`);
-                if (comp.isPondering || comp.pendingCallback) {
-                    comp.sendCommand('stop');
+                if (typeof comp.resetForNewGame === 'function') {
+                    comp.resetForNewGame();
+                } else {
+                    if (comp.isPondering || comp.pendingCallback) {
+                        comp.sendCommand('stop');
+                    }
+                    comp.clearPonderState && comp.clearPonderState();
                 }
-                comp.clearPonderState && comp.clearPonderState();
             } else {
                 console.log(`[GAME] Terminating ${color} Computer`);
                 comp.quit();

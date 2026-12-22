@@ -5,14 +5,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Chess Game</title>
-    <link rel="stylesheet" href="game.css?v=3">
+    <link rel="stylesheet" href="game.css?v=6">
 </head>
 
 <body>
     <!-- Mobile Header (visible only on mobile) -->
     <div class="mobile-header">
-        <a href="index.html" class="mobile-back">←</a>
-        <span class="mobile-title">♟️ Chess T.A.T. <span class="beta-badge" style="font-size: 0.5em; padding: 2px 4px;">BETA</span></span>
+        <a href="/" class="mobile-back">←</a>
+        <span class="mobile-title">♟️ Chess T.A.T. 2 <span class="beta-badge" style="font-size: 0.5em; padding: 2px 4px;">BETA</span></span>
         <span id="mobile-variant-badge" class="mobile-variant"></span>
     </div>
 
@@ -32,7 +32,7 @@
                     </div>
                 </div>
                 <div style="display: flex; align-items: center; gap: 10px; margin-left: auto;">
-                    <a href="index.html" class="back-link">← Back to Tournament</a>
+                    <a href="/" class="back-link">← Back to Tournament</a>
                     <div class="report-dropdown" style="position: relative;">
                         <button class="btn" onclick="toggleReportMenu(event)">Report Issue</button>
                         <div id="report-menu" class="dropdown-content">
@@ -148,6 +148,9 @@
                     </div>
                 </div>
 
+                <!-- Variant Rule Banner (shown for non-standard variants & geometries) -->
+                <div id="variant-rule-banner" class="variant-rule-banner" role="status" aria-live="polite"></div>
+
                 <!-- The Chessboard -->
                 <div class="board-container" style="display: flex; flex-direction: row; align-items: stretch; gap: 10px;">
                     <div id="eval-bar-container" class="eval-bar-container">
@@ -189,7 +192,7 @@
         <button id="mobile-flip-btn" class="action-btn" title="Flip Board">🔄</button>
         <button id="mobile-draw-btn" class="action-btn" title="Offer Draw">🤝</button>
         <button id="mobile-resign-btn" class="action-btn" title="Resign">🏳️</button>
-        <a href="index.html" class="action-btn" title="Back">🏠</a>
+        <a href="/" class="action-btn" title="Back">🏠</a>
     </div>
 
     <div id="promotion-dialog" class="modal">
@@ -229,9 +232,9 @@
         </div>
     </div>
 
-    <script src="canvasRenderer.js?v=3"></script>
-    <script src="hexRenderer.js?v=3"></script>
-    <script src="game.js?v=3"></script>
+    <script src="canvasRenderer.js?v=6"></script>
+    <script src="hexRenderer.js?v=6"></script>
+    <script src="game.js?v=6"></script>
     <script>
         function toggleReportMenu(e) {
             if (e) e.stopPropagation();

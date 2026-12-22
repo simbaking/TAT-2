@@ -89,6 +89,10 @@ class BaseVariant {
         return false;
     }
 
+    usesClocks() {
+        return true;
+    }
+
     getRookStartX(color, isKingside) {
         return isKingside ? 7 : 0;
     }

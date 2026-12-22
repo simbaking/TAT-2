@@ -20,6 +20,9 @@ class ComputerPlayer {
         this.isReady = false;
         this.uciReceived = false;
         this.uciRetryInterval = null;
+        this.currentUciVariant = 'chess';
+        this.currentChess960 = false;
+        this.startupFallbackTimeout = null;
         this.lastEvaluation = 0;
         this.lastWdl = { w: 0, d: 0, l: 0 };
         this.pendingCallback = null;
@@ -33,7 +36,7 @@ class ComputerPlayer {
 
         const reqWorker = ComputerPlayer.getRequiredWorker(initialVariant);
 
-        // Use SimpleEngine for level -1 and -0.5, or skip spawning worker for custom geometries
+        // Use SimpleEngine for level -1 and -0.5, or lazy-load Stockfish / Fairy-Stockfish when needed
         if (level === -1 || level === -0.5) {
             const SimpleEngine = require('./SimpleEngine');
             this.simpleEngine = new SimpleEngine();
@@ -42,9 +45,7 @@ class ComputerPlayer {
             this.currentWorkerVariant = 'none';
             this.isReady = true;
         } else {
-            // Use Stockfish / Fairy-Stockfish directly for the requested variant
-            this.currentWorkerVariant = reqWorker;
-            this.init(reqWorker);
+            this.currentWorkerVariant = 'standard';
         }
     }
 
@@ -168,6 +169,7 @@ class ComputerPlayer {
         this.isTerminating = true;
         if (this.heartbeatInterval) clearInterval(this.heartbeatInterval);
         if (this.uciRetryInterval) { clearInterval(this.uciRetryInterval); this.uciRetryInterval = null; }
+        if (this.startupFallbackTimeout) { clearTimeout(this.startupFallbackTimeout); this.startupFallbackTimeout = null; }
         if (this.safetyTimeout) { clearTimeout(this.safetyTimeout); this.safetyTimeout = null; }
         if (this.ponderStopTimeout) { clearTimeout(this.ponderStopTimeout); this.ponderStopTimeout = null; }
 
@@ -243,6 +245,10 @@ class ComputerPlayer {
         if (trimmed === 'readyok') {
             if (!this.isReady) {
                 this.isReady = true;
+                if (this.startupFallbackTimeout) {
+                    clearTimeout(this.startupFallbackTimeout);
+                    this.startupFallbackTimeout = null;
+                }
                 console.log(`[COMPUTER] Stockfish ready (worker: ${this.currentWorkerVariant}, level: ${this.level})`);
                 if (this.pendingRequest && !this.pendingCallback) {
                     const req = this.pendingRequest;
@@ -682,10 +688,40 @@ class ComputerPlayer {
      * - Wait thinking_time * 1.0 before returning
      */
     getBestMove(fen, callback, remainingTimeMs = 60000, variant = 'standard') {
-        // Switch worker dynamically if needed
+        // Use SimpleEngine only for level -1 and -0.5
+        if (this.simpleEngine && (this.level === -1 || this.level === -0.5)) {
+            if (this.level === -1) {
+                // Level -1: proportional delay + 1s bonus, capped at 3s so long clocks stay responsive
+                const divisor = String(variant).includes('kungfu') ? 1000 : 250;
+                const thinkDelay = Math.min(3000, Math.max(100, Math.floor(remainingTimeMs / divisor) * 2) + 1000);
+
+                console.log(`[COMPUTER] Level -1 (random), thinking for ${thinkDelay}ms (base + 1s bonus)`);
+
+                setTimeout(() => {
+                    this.simpleEngine.getRandomMove(fen, callback, variant);
+                }, thinkDelay);
+            } else {
+                // Level -0.5: Use SimpleEngine (minimax depth 2, basically material counting)
+                const calcStart = Date.now();
+                this.simpleEngine.getMinimaxMove(fen, (result) => {
+                    const calcTime = Date.now() - calcStart;
+                    const MAX_WAIT = 2500; // Cap at 2.5s to prevent sluggish moves
+                    const waitTime = Math.min(calcTime * 50, MAX_WAIT);
+
+                    console.log(`[COMPUTER] Level -0.5 (minimax), calc took ${calcTime}ms, waiting ${waitTime}ms (50x, capped at ${MAX_WAIT}ms)`);
+
+                    setTimeout(() => {
+                        callback(result);
+                    }, waitTime);
+                }, 2, variant);
+            }
+            return;
+        }
+
+        // Switch worker dynamically (or lazy-init) if needed
         const uciVariant = this.getUciVariant(variant);
-        const requiredWorker = ['chess', 'chess960'].includes(uciVariant) ? 'standard' : 'crazyhouse';
-        if (this.level >= 0 && (!this.worker || this.currentWorkerVariant !== requiredWorker)) {
+        const requiredWorker = ComputerPlayer.getRequiredWorker(variant);
+        if (requiredWorker !== 'none' && (!this.worker || this.currentWorkerVariant !== requiredWorker)) {
             if (this.worker && this.currentWorkerVariant !== requiredWorker) {
                 console.log(`[COMPUTER] Switching worker from ${this.currentWorkerVariant} to ${requiredWorker}`);
             }
@@ -719,63 +755,29 @@ class ComputerPlayer {
             return;
         }
 
-        // Use SimpleEngine only for level -1 and -0.5
-        if (this.simpleEngine && (this.level === -1 || this.level === -0.5)) {
-            if (this.level === -1) {
-                // Level -1: proportional delay + 1s bonus, capped at 3s so long clocks stay responsive
-                const divisor = String(variant).includes('kungfu') ? 1000 : 250;
-                const thinkDelay = Math.min(3000, Math.max(100, Math.floor(remainingTimeMs / divisor) * 2) + 1000);
-
-                console.log(`[COMPUTER] Level -1 (random), thinking for ${thinkDelay}ms (base + 1s bonus)`);
-
-                setTimeout(() => {
-                    this.simpleEngine.getRandomMove(fen, callback, variant);
-                }, thinkDelay);
-            } else {
-                // Level -0.5: Use SimpleEngine (minimax depth 2, basically material counting)
-                const calcStart = Date.now();
-                this.simpleEngine.getMinimaxMove(fen, (result) => {
-                    const calcTime = Date.now() - calcStart;
-                    const MAX_WAIT = 2500; // Cap at 2.5s to prevent sluggish moves
-                    const waitTime = Math.min(calcTime * 50, MAX_WAIT);
-
-                    console.log(`[COMPUTER] Level -0.5 (minimax), calc took ${calcTime}ms, waiting ${waitTime}ms (50x, capped at ${MAX_WAIT}ms)`);
-
-                    setTimeout(() => {
-                        callback(result);
-                    }, waitTime);
-                }, 2, variant);
-            }
+        // Fallback for unsupported custom geometries / variants
+        if (requiredWorker === 'none') {
+            const SimpleEngine = require('./SimpleEngine');
+            const engine = new SimpleEngine();
+            engine.getRandomMove(fen, callback, variant);
             return;
         }
 
-        // Stockfish for level 0+
-        if (!this.worker) {
-            this.currentWorkerVariant = requiredWorker;
-            this.init(this.currentWorkerVariant);
-        }
-
-        // If the worker isn't ready yet, retry for up to 15s before falling back.
-        // This handles the race between game start and async Stockfish initialisation.
+        // Queue the request until the UCI handshake completes (readyok), with a 10s fallback.
         if (!this.isReady) {
-            const MAX_WAIT_ATTEMPTS = 150;
-            const waitAttempt = (this._waitReadyAttempts || 0) + 1;
-            this._waitReadyAttempts = waitAttempt;
-
-            if (waitAttempt <= MAX_WAIT_ATTEMPTS) {
-                // Don't log every 100ms to avoid spam, just occasionally
-                if (waitAttempt % 10 === 0) {
-                    console.log(`[COMPUTER] Not ready yet (attempt ${waitAttempt}/${MAX_WAIT_ATTEMPTS}), retrying in 100ms...`);
+            this.pendingRequest = { fen, callback, remainingTimeMs, variant };
+            if (this.startupFallbackTimeout) clearTimeout(this.startupFallbackTimeout);
+            this.startupFallbackTimeout = setTimeout(() => {
+                this.startupFallbackTimeout = null;
+                if (!this.isReady && this.pendingRequest) {
+                    const req = this.pendingRequest;
+                    this.pendingRequest = null;
+                    console.warn('[COMPUTER] Worker never emitted readyok in 10s — falling back to SimpleEngine random move');
+                    const SimpleEngine = require('./SimpleEngine');
+                    const engine = new SimpleEngine();
+                    engine.getRandomMove(req.fen, req.callback, req.variant);
                 }
-                setTimeout(() => this.getBestMove(fen, callback, remainingTimeMs, variant, uciVariant), 100);
-            } else {
-                // Give up waiting — use SimpleEngine random move as a safe one-time fallback
-                this._waitReadyAttempts = 0;
-                console.warn('[COMPUTER] Worker never became ready — falling back to random move');
-                const SimpleEngine = require('./SimpleEngine');
-                const engine = new SimpleEngine();
-                engine.getRandomMove(fen, callback, variant);
-            }
+            }, 10000);
             return;
         }
         this._waitReadyAttempts = 0;  // Reset counter once ready
@@ -926,12 +928,13 @@ class ComputerPlayer {
      * Does NOT terminate the worker — the Stockfish thread stays alive and warm.
      */
     resetForNewGame() {
-        // Stop any ongoing search or ponder
-        if (this.isPondering || this.pendingCallback) {
+        // Stop any ongoing search or ponder (only if worker is already ready)
+        if (this.isReady && (this.isPondering || this.pendingCallback)) {
             this.sendCommand('stop');
         }
         this.clearPonderState();
         this.chess960Mode = false;
+        this.stoppingPonder = false;
         this.pendingCallback = null;
         this.pendingRequest = null;
         this.moveHistory = [];
@@ -945,6 +948,7 @@ class ComputerPlayer {
         this.currentConsistencyTime = 0;
         this.currentFen = null;
         this._waitReadyAttempts = 0;
+        if (this.startupFallbackTimeout) { clearTimeout(this.startupFallbackTimeout); this.startupFallbackTimeout = null; }
         if (this.safetyTimeout) { clearTimeout(this.safetyTimeout); this.safetyTimeout = null; }
         if (this.ponderStopTimeout) { clearTimeout(this.ponderStopTimeout); this.ponderStopTimeout = null; }
         console.log('[COMPUTER] Engine reset for new game — worker remains alive');

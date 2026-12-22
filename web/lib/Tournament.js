@@ -1,5 +1,7 @@
 const Player = require('./Player');
 
+const DEFAULT_ALLOWED_VARIANTS = ['standard', 'freestyle', 'kungfu', 'crazyhouse', 'kingofthehill', 'atomic', '4player', '3player_hex', '2player_hex', '6x6', '6x6_same_bishop', '4x4', '4x4_pawn_center', 'secret', 'fogofwar'];
+
 class Tournament {
     constructor() {
         this.players = [];
@@ -8,10 +10,12 @@ class Tournament {
         this.durationLimit = 0;
         this.mode = 'legacy';
         this.allowVariants = true;
-        this.allowedVariants = ['standard', 'freestyle', 'kungfu', 'crazyhouse', 'kingofthehill', 'atomic', '4player', '3player_hex', '2player_hex', '6x6', '6x6_same_bishop', '4x4', '4x4_pawn_center', 'secret', 'fogofwar']; // Specific allowed variants
+        this.allowedVariants = [...DEFAULT_ALLOWED_VARIANTS]; // Specific allowed variants
         this.gamesCompleted = 0;
         this.resultsRecorded = false;
         this.onGameResultRecorded = null;
+        this.lastRoster = [];
+        this.lastConfig = null;
     }
 
     registerPlayer(name, isComputer = false, level = null, browserId = null, clientIP = null, initialElo = null) {
@@ -38,7 +42,7 @@ class Tournament {
         return this.players;
     }
 
-    startTournament(durationMillis, allowVariants = true, allowedVariants = ['standard', 'freestyle', 'kungfu', 'crazyhouse', 'kingofthehill', 'atomic', '4player', '3player_hex', '2player_hex', '6x6', '6x6_same_bishop', '4x4', '4x4_pawn_center', 'secret', 'fogofwar'], mode = 'legacy') {
+    startTournament(durationMillis, allowVariants = true, allowedVariants = [...DEFAULT_ALLOWED_VARIANTS], mode = 'legacy') {
         // Reset scores and tournament state for all players
         this.players.forEach(p => {
             p.score = 0;
@@ -330,6 +334,27 @@ class Tournament {
     }
 
     reset() {
+        if (this.players.length > 0) {
+            this.lastRoster = this.players.map(p => ({
+                name: p.getName(),
+                isComputer: p.isComputerPlayer(),
+                level: p.getLevel(),
+                browserId: p.browserId || null,
+                clientIP: p.clientIP || null,
+                elo: p.getElo()
+            }));
+        }
+        if (this.durationLimit > 0) {
+            this.lastConfig = {
+                durationLimit: this.durationLimit,
+                mode: this.mode || 'survival',
+                allowVariants: this.allowVariants,
+                allowedVariants: Array.isArray(this.allowedVariants)
+                    ? [...this.allowedVariants]
+                    : [...DEFAULT_ALLOWED_VARIANTS]
+            };
+        }
+
         // Stop all engines for computer players and clear players
         this.players.forEach(p => {
             if (typeof p.destroyEngine === 'function') {
@@ -345,9 +370,114 @@ class Tournament {
         this.gamesCompleted = 0;
         this.resultsRecorded = false;
         this.allowVariants = true;
-        this.allowedVariants = ['standard', 'freestyle', 'kungfu', 'crazyhouse', 'kingofthehill', 'atomic', '4player', '3player_hex', '2player_hex', '6x6', '6x6_same_bishop', '4x4', '4x4_pawn_center', 'secret', 'fogofwar'];
-        console.log('Tournament reset (scores cleared, players removed).');
+        this.allowedVariants = [...DEFAULT_ALLOWED_VARIANTS];
+        console.log('Tournament reset (scores cleared, players removed, last roster saved).');
     }
+
+    updateTournament(durationMillis, allowVariants, allowedVariants, mode) {
+        if (!this.checkIsRunning()) {
+            return { success: false, error: 'Tournament is not running' };
+        }
+
+        const elapsed = Date.now() - this.startTime;
+        if (durationMillis > 0 && durationMillis !== this.durationLimit) {
+            if (durationMillis <= elapsed) {
+                return {
+                    success: false,
+                    error: `New duration must exceed elapsed time (${Math.ceil(elapsed / 60000)}m). Use the +5m / +15m buttons to add more time.`
+                };
+            }
+            this.durationLimit = durationMillis;
+            if (this.mode === 'survival') {
+                this.players.forEach(p => {
+                    if (!p.eliminated) {
+                        p.timeLeft = Math.max(0, this.durationLimit + (p.score || 0) - elapsed);
+                    }
+                });
+            }
+        }
+
+        this.allowVariants = allowVariants;
+        this.allowedVariants = allowedVariants;
+
+        if (mode && (mode === 'legacy' || mode === 'survival')) {
+            const wasSurvival = this.mode === 'survival';
+            this.mode = mode;
+            if (mode === 'survival' && !wasSurvival) {
+                this.players.forEach(p => {
+                    if (!p.eliminated) {
+                        p.timeLeft = Math.max(0, this.durationLimit + (p.score || 0) - elapsed);
+                    }
+                });
+            }
+        }
+
+        return {
+            success: true,
+            remainingTime: this.getRemainingTime(),
+            durationLimit: this.durationLimit,
+            mode: this.mode
+        };
+    }
+
+    extendTournament(addDurationMs) {
+        if (!Number.isFinite(addDurationMs) || addDurationMs <= 0) {
+            return { success: false, error: 'Valid positive duration required' };
+        }
+        if (this.players.length < 2) {
+            return { success: false, error: 'Need at least 2 players' };
+        }
+
+        if (this.checkIsRunning()) {
+            this.durationLimit += addDurationMs;
+            if (this.mode === 'survival') {
+                const elapsed = Date.now() - this.startTime;
+                this.players.forEach(p => {
+                    if (!p.eliminated) {
+                        p.timeLeft = Math.max(0, this.durationLimit + (p.score || 0) - elapsed);
+                    }
+                });
+            }
+            return {
+                success: true,
+                resumed: false,
+                remainingTime: this.getRemainingTime(),
+                durationLimit: this.durationLimit
+            };
+        }
+
+        if (!this.isRunning && this.startTime && this.durationLimit > 0) {
+            const priorDuration = Math.max(0, Number(this.durationLimit) || 0);
+            this.durationLimit = priorDuration + addDurationMs;
+            this.startTime = Date.now() - priorDuration;
+            this.isRunning = true;
+
+            if (this.mode === 'survival') {
+                this.players.forEach(p => {
+                    const newTimeLeft = this.durationLimit + (p.score || 0) - priorDuration;
+                    if (newTimeLeft > 0) {
+                        p.timeLeft = newTimeLeft;
+                        p.eliminated = false;
+                        p.eliminationPosition = null;
+                    }
+                });
+            }
+
+            const anyScore = this.players.some(p => (p.getScore() || 0) > 0);
+            if (!this.gamesCompleted && !anyScore) {
+                this.resultsRecorded = false;
+            }
+            return {
+                success: true,
+                resumed: true,
+                remainingTime: this.getRemainingTime(),
+                durationLimit: this.durationLimit
+            };
+        }
+
+        return { success: false, error: 'Start a tournament first before extending time' };
+    }
+
     toJSON() {
         return {
             players: this.players.map(p => p.toJSON()),
@@ -358,7 +488,9 @@ class Tournament {
             gamesCompleted: this.gamesCompleted || 0,
             resultsRecorded: Boolean(this.resultsRecorded),
             allowVariants: this.allowVariants,
-            allowedVariants: this.allowedVariants
+            allowedVariants: this.allowedVariants,
+            lastRoster: this.lastRoster || [],
+            lastConfig: this.lastConfig || null
         };
     }
 
@@ -377,6 +509,8 @@ class Tournament {
         tournament.resultsRecorded = Boolean(data.resultsRecorded);
         tournament.allowVariants = data.allowVariants;
         tournament.allowedVariants = data.allowedVariants;
+        tournament.lastRoster = Array.isArray(data.lastRoster) ? data.lastRoster : [];
+        tournament.lastConfig = data.lastConfig || null;
 
         return tournament;
     }

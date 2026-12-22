@@ -2,13 +2,20 @@
 const urlParams = new URLSearchParams(window.location.search);
 const gameId = urlParams.get('gameId') || urlParams.get('id');
 const forceSpectate = urlParams.get('spectate') === '1';
+let savedPlayerName = '';
+try {
+    savedPlayerName = localStorage.getItem('chess_tournament_player_name') || '';
+} catch (e) {
+    savedPlayerName = '';
+}
 const currentPlayerName = forceSpectate
     ? "Spectator"
-    : (urlParams.get('player') || localStorage.getItem('chess_tournament_player_name') || "Spectator");
+    : (urlParams.get('player') || savedPlayerName || "Spectator");
 
-if (!gameId) {
+const missingGameId = !gameId;
+if (missingGameId) {
     console.error('Missing gameId, redirecting to index');
-    window.location.href = 'index.html';
+    window.location.href = '/';
 }
 
 // DOM elements
@@ -168,7 +175,7 @@ let historyViewIndex = -1; // -1 means viewing current position, 0+ means viewin
 let boardHistory = []; // Array of board states for each move
 
 // BroadcastChannel for notifying tournament tab when game closes
-const gameChannel = new BroadcastChannel('chess_games');
+const gameChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('chess_games') : { postMessage() {} };
 
 // Notify tournament tab when this tab is closed (manually or otherwise)
 window.addEventListener('beforeunload', () => {
@@ -187,9 +194,9 @@ function safeUpdateHtml(el, newHtml) {
     }
 }
 
-// Get variant badge HTML
-function getVariantBadge(variant) {
-    if (!variant || variant === 'standard') {
+// Get variant badge HTML (supports comma-separated multi-variants and all TAT 2 geometries)
+function getVariantBadge(variantString) {
+    if (!variantString || variantString === 'standard') {
         return '';
     }
 
@@ -197,11 +204,31 @@ function getVariantBadge(variant) {
         'freestyle': { text: '♟️ 960', color: '#3b82f6' },
         'kungfu': { text: '⚡ Kung Fu', color: '#ff4500' },
         'crazyhouse': { text: '🏠 Crazy', color: '#9333ea' },
-        'kingofthehill': { text: '⛰️ KOTH', color: '#22c55e' }
+        'kingofthehill': { text: '⛰️ King of the Hill', color: '#22c55e' },
+        'atomic': { text: '💥 Atomic', color: '#dc2626' },
+        'secret': { text: '🕵️ Secret', color: '#8b5cf6' },
+        'fogofwar': { text: '🌫️ Fog', color: '#64748b' },
+        '4player': { text: '👥 4-Player', color: '#eab308' },
+        '3player_hex': { text: '⬡ 3-Hex', color: '#f59e0b' },
+        '2player_hex': { text: '⬡ 2-Hex', color: '#d97706' },
+        '6x6': { text: '⬛ 6x6', color: '#14b8a6' },
+        '6x6_same_bishop': { text: '⬛ 6x6 (Same B)', color: '#14b8a6' },
+        '4x4': { text: '⬛ 4x4', color: '#0ea5e9' },
+        '4x4_pawn_center': { text: '⬛ 4x4 (Pawns)', color: '#0ea5e9' }
     };
 
-    const badge = badges[variant] || { text: variant, color: '#666' };
-    return `<span class="variant-badge" style="display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; background: ${badge.color}; color: white; margin-left: 5px;">${badge.text}</span>`;
+    return String(variantString).split(',').map(v => v.trim()).filter(Boolean).map(v => {
+        if (v === 'standard') return '';
+        const badge = badges[v] || { text: v, color: '#666' };
+        return `<span class="variant-badge" style="display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; background: ${badge.color}; color: white; margin-left: 5px;">${badge.text}</span>`;
+    }).join('');
+}
+
+function gameUsesClocks(state = gameState) {
+    if (!state) return true;
+    return state.usesClocks !== undefined
+        ? Boolean(state.usesClocks)
+        : !String(state.variant || '').includes('kungfu');
 }
 
 // Promotion dialog handling
@@ -227,14 +254,22 @@ function showMessage(text, type = 'success') {
 }
 
 let isFetchingState = false;
+let pendingStateRefresh = false;
 
 // Fetch game state
 async function updateGameState() {
-    if (isFetchingState) return;
+    if (isFetchingState) {
+        pendingStateRefresh = true;
+        return;
+    }
     isFetchingState = true;
+    const controller = new AbortController();
+    const fetchTimeoutId = setTimeout(() => controller.abort(), 5000);
     try {
         const spectateParam = forceSpectate ? '&spectate=1' : '';
-        const response = await fetch(`/api/game/${gameId}?player=${encodeURIComponent(currentPlayerName)}${spectateParam}`);
+        const response = await fetch(`/api/game/${gameId}?player=${encodeURIComponent(currentPlayerName)}${spectateParam}`, {
+            signal: controller.signal
+        });
         if (!response.ok) {
             console.error('[GAME] Failed to fetch game state:', response.status);
             // Game was likely terminated server-side (tournament ended)
@@ -243,19 +278,21 @@ async function updateGameState() {
                 gameEnded = true;
                 clearInterval(updateInterval);
                 clearInterval(timerInterval);
+                timerInterval = null;
                 showMessage('Game ended - returning to tournament', 'info');
 
                 // Notify tournament tab and close
                 gameChannel.postMessage({ type: 'GAME_CLOSED', gameId: gameId });
                 setTimeout(() => {
                     // window.close() often fails if script didn't open window
-                    window.location.href = 'index.html';
+                    window.location.href = '/';
                 }, 1500);
             }
             return;
         }
 
         gameState = await response.json();
+        lastTickTime = Date.now();
 
         // Debug: Log variant and board setup
         console.log('[GAME] Variant:', gameState.variant, 'StartPosId:', gameState.startPosId);
@@ -296,10 +333,18 @@ async function updateGameState() {
 
         // Only restart the client-side timer when the active side changes.
         // Restarting every poll causes a stutter/flicker in the timer display.
-        const newActiveSide = gameState.currentColor || (gameState.isWhiteTurn ? 'white' : 'black');
-        if (newActiveSide !== window._lastActiveSide || !timerInterval) {
-            window._lastActiveSide = newActiveSide;
-            startClientTimer();
+        if (!gameUsesClocks(gameState)) {
+            if (timerInterval) {
+                clearInterval(timerInterval);
+                timerInterval = null;
+            }
+            window._lastActiveSide = null;
+        } else {
+            const newActiveSide = gameState.currentColor || (gameState.isWhiteTurn ? 'white' : 'black');
+            if (newActiveSide !== window._lastActiveSide || !timerInterval) {
+                window._lastActiveSide = newActiveSide;
+                startClientTimer();
+            }
         }
 
         renderGame();
@@ -311,7 +356,12 @@ async function updateGameState() {
         // Don't stop polling - just log the error and continue
         // The next poll will try again
     } finally {
+        clearTimeout(fetchTimeoutId);
         isFetchingState = false;
+        if (pendingStateRefresh && !gameEnded) {
+            pendingStateRefresh = false;
+            updateGameState();
+        }
     }
 }
 
@@ -444,19 +494,87 @@ function renderGame() {
         safeUpdateHtml(variantBadgeEl, newBadge);
     }
 
+    // Update variant rule banner above the board
+    const variantBannerEl = document.getElementById('variant-rule-banner');
+    if (variantBannerEl) {
+        variantBannerEl.classList.remove('koth', 'freestyle', 'kungfu', 'crazyhouse', 'atomic', 'secret', 'fogofwar', 'geometry', 'visible');
+        const variantKeys = String(gameState.variant || '').split(',').map(v => v.trim()).filter(Boolean);
+        let bannerClass = '';
+        const bannerParts = [];
+
+        if (variantKeys.includes('kingofthehill')) {
+            bannerClass = bannerClass || 'koth';
+            bannerParts.push(`<span class="koth-swatch" aria-hidden="true"></span><span><strong>⛰️ King of the Hill:</strong> The 4 green center squares (<code>d4</code>, <code>d5</code>, <code>e4</code>, <code>e5</code>) are the hill — move your King onto any green square (or checkmate) to win!</span>`);
+        }
+        if (variantKeys.includes('freestyle')) {
+            bannerClass = bannerClass || 'freestyle';
+            bannerParts.push(`<span><strong>♟️ Freestyle (Chess 960):</strong> Randomized mirrored back rank. Castle by moving your King onto your Rook (or <code>c</code>/<code>g</code>).</span>`);
+        }
+        if (variantKeys.includes('kungfu')) {
+            const cdSec = Math.round((gameState.cooldownMs || 10000) / 1000);
+            bannerClass = bannerClass || 'kungfu';
+            bannerParts.push(`<span><strong>⚡ Kung Fu Chess:</strong> Real-time play with no turns or clocks! Moved pieces enter a <code>${cdSec}s</code> cooldown. Capture the opponent's King to win.</span>`);
+        }
+        if (variantKeys.includes('crazyhouse')) {
+            bannerClass = bannerClass || 'crazyhouse';
+            bannerParts.push(`<span><strong>🏠 Crazyhouse:</strong> Captured pieces join your <strong>Drop Reserve</strong> (🏠 Drop) — drop them onto empty squares on your turn (no pawns on 1st/8th rank).</span>`);
+        }
+        if (variantKeys.includes('atomic')) {
+            bannerClass = bannerClass || 'atomic';
+            bannerParts.push(`<span><strong>💥 Atomic Chess:</strong> Captures trigger a <code>3×3</code> blast destroying the capturer, captured piece, and adjacent non-pawns (pawns survive). Kings cannot capture.</span>`);
+        }
+        if (variantKeys.includes('secret')) {
+            bannerClass = bannerClass || 'secret';
+            bannerParts.push(`<span><strong>🕵️ Secret Chess:</strong> Pawns conceal hidden roles assigned during setup. Secret identities stay masked from opponents and spectators until revealed.</span>`);
+        }
+        if (variantKeys.includes('fogofwar')) {
+            bannerClass = bannerClass || 'fogofwar';
+            bannerParts.push(`<span><strong>🌫️ Fog of War:</strong> Only squares your pieces occupy or attack are visible. Enemy pieces hidden in fog stay concealed until revealed.</span>`);
+        }
+        if (variantKeys.includes('4player')) {
+            bannerClass = bannerClass || 'geometry';
+            bannerParts.push(`<span><strong>👥 4-Player Cross:</strong> Red, Blue, Yellow &amp; Green play clockwise on a 14×14 cross board. Last survivor wins!</span>`);
+        } else if (variantKeys.includes('3player_hex')) {
+            bannerClass = bannerClass || 'geometry';
+            bannerParts.push(`<span><strong>⬡ 3-Player Hex:</strong> Three-way hexagonal chess. Pieces move along hex files &amp; diagonals; last survivor wins!</span>`);
+        } else if (variantKeys.includes('2player_hex')) {
+            bannerClass = bannerClass || 'geometry';
+            bannerParts.push(`<span><strong>⬡ 2-Player Hex:</strong> Head-to-head hexagonal chess on a 91-cell hex board with three bishop colors.</span>`);
+        } else if (variantKeys.includes('6x6_same_bishop')) {
+            bannerClass = bannerClass || 'geometry';
+            bannerParts.push(`<span><strong>⬛ 6×6 (Same Bishops):</strong> Compact 6×6 chess where both bishops start on the same square color.</span>`);
+        } else if (variantKeys.includes('6x6')) {
+            bannerClass = bannerClass || 'geometry';
+            bannerParts.push(`<span><strong>⬛ 6×6 Board:</strong> Compact tactical chess on a 6×6 board.</span>`);
+        } else if (variantKeys.includes('4x4_pawn_center')) {
+            bannerClass = bannerClass || 'geometry';
+            bannerParts.push(`<span><strong>⬛ 4×4 (Pawn Center):</strong> Miniature 4×4 chess with center ranks filled with pawns.</span>`);
+        } else if (variantKeys.includes('4x4')) {
+            bannerClass = bannerClass || 'geometry';
+            bannerParts.push(`<span><strong>⬛ 4×4 Board:</strong> Ultra-fast miniature chess on a 4×4 board.</span>`);
+        }
+
+        const bannerHtml = bannerParts.join(' &nbsp;•&nbsp; ');
+        safeUpdateHtml(variantBannerEl, bannerHtml);
+        if (bannerClass) {
+            variantBannerEl.classList.add(bannerClass, 'visible');
+        }
+    }
+
+    const usesClocks = gameUsesClocks(gameState);
     if (gameState.secretSetupPhase && !gameState.isGameOver) {
         turnIndicator.textContent = spectator
             ? '🔒 Secret Setup Phase — Players Assigning Pieces...'
             : (gameState.setupComplete ? '🔒 Waiting for Opponent Setup...' : '🔒 Secret Setup Phase — Assign Your Pawns!');
         turnIndicator.classList.remove('time-scramble');
-    } else if (isKungFu) {
-        // Hide timer displays for Kung Fu
-        document.querySelectorAll('.timer-display').forEach(el => el.style.display = 'none');
+    } else if (!usesClocks) {
+        // Hide timer displays for clockless variants (Kung Fu)
+        document.querySelectorAll('.timer-display, .timer-mobile').forEach(el => el.style.display = 'none');
         turnIndicator.textContent = '⚡ Kung Fu Chess - Move Anytime!';
         turnIndicator.classList.remove('time-scramble');
     } else {
-        // Show timers for other variants
-        document.querySelectorAll('.timer-display').forEach(el => el.style.display = '');
+        // Show timers for clocked variants
+        document.querySelectorAll('.timer-display, .timer-mobile').forEach(el => el.style.display = '');
         // Update turn indicator
         const activeColor = gameState.currentColor || (gameState.isWhiteTurn ? 'white' : 'black');
         const activeTimeMs = (gameState.timeRemaining && gameState.timeRemaining[activeColor] !== undefined)
@@ -472,13 +590,13 @@ function renderGame() {
         }
     }
 
-    // Highlight active player (not for Kung Fu since both can move)
+    // Highlight active player (not for clockless variants since both can move)
     if (!isMultiPlayer) {
         document.querySelectorAll('.player').forEach(p => {
             p.classList.remove('active');
             p.classList.remove('time-scramble');
         });
-        if (!isKungFu) {
+        if (usesClocks) {
             const activeTimeMs = gameState.isWhiteTurn ? gameState.whiteTimeRemaining : gameState.blackTimeRemaining;
             const isTimeScramble = activeTimeMs < 180000;
             if (gameState.isWhiteTurn) {
@@ -496,11 +614,8 @@ function renderGame() {
             }
         }
 
-        // Update timers (skip for Kung Fu)
-        if (!isKungFu) {
-            updateTimerDisplay(whiteTimer, gameState.whiteTimeRemaining);
-            updateTimerDisplay(blackTimer, gameState.blackTimeRemaining);
-        }
+        // Update desktop and mobile timers (hiding both for clockless variants)
+        syncClockDisplays();
     }
 
     renderEvalBar();
@@ -933,6 +1048,7 @@ function updateBoard(forceRefresh = false) {
             if (String(gameState.variant || '').includes('kingofthehill')) {
                 if ((x === 3 || x === 4) && (y === 3 || y === 4)) {
                     square.classList.add('koth-center');
+                    square.title = 'King of the Hill center square (d4, d5, e4, e5) — move your King here to win!';
                 }
             }
 
@@ -1042,9 +1158,10 @@ function renderBoard() {
             }
 
             // King of the Hill: Highlight center "hill" squares
-            if (gameState.variant === 'kingofthehill') {
+            if (String(gameState.variant || '').includes('kingofthehill')) {
                 if ((x === 3 || x === 4) && (y === 3 || y === 4)) {
                     square.classList.add('koth-center');
+                    square.title = 'King of the Hill center square (d4, d5, e4, e5) — move your King here to win!';
                 }
             }
 
@@ -1602,6 +1719,12 @@ function showCelebration() {
                 case 'timeout':
                     title.textContent = viewerWon ? 'Opponent Timed Out!' : 'Time Out! You Lose!';
                     break;
+                case 'tournament_timeout':
+                    title.textContent = viewerWon ? 'Tournament Time Up! You Win!' : 'Tournament Time Up! You Lose!';
+                    break;
+                case 'survival_elimination':
+                    title.textContent = viewerWon ? 'Opponent Eliminated! You Win!' : 'Eliminated! You Lose!';
+                    break;
                 case 'atomic_explosion':
                 case 'king_capture':
                     title.textContent = viewerWon ? 'King Destroyed! You Win!' : 'King Destroyed! You Lose!';
@@ -1624,6 +1747,12 @@ function showCelebration() {
                 case 'timeout':
                     title.textContent = `${loserName} Timed Out!`;
                     break;
+                case 'tournament_timeout':
+                    title.textContent = `Tournament Time Up! ${gameState.winner} Wins!`;
+                    break;
+                case 'survival_elimination':
+                    title.textContent = `${loserName} Eliminated! ${gameState.winner} Wins!`;
+                    break;
                 case 'atomic_explosion':
                 case 'king_capture':
                     title.textContent = `King Destroyed! ${gameState.winner} Wins!`;
@@ -1644,6 +1773,9 @@ function showCelebration() {
             case 'draw_agreement':
                 title.textContent = 'Draw Agreed';
                 break;
+            case 'tournament_timeout':
+                title.textContent = 'Tournament Time Up — Draw!';
+                break;
             default:
                 title.textContent = 'Game Drawn';
         }
@@ -1651,19 +1783,28 @@ function showCelebration() {
 
     title.className = 'celebration-title'; // Ensure animation class
 
+    // Guard against duplicate countdown/confetti timers or elements
+    if (window._celebrationCountdownInterval) {
+        clearInterval(window._celebrationCountdownInterval);
+        window._celebrationCountdownInterval = null;
+    }
+    if (window._celebrationConfettiInterval) {
+        clearInterval(window._celebrationConfettiInterval);
+        window._celebrationConfettiInterval = null;
+    }
+    const existingCountdown = document.getElementById('close-countdown');
+    if (existingCountdown) existingCountdown.remove();
+
     // Auto-close after 20 seconds (gives players plenty of time to review results)
     const AUTO_CLOSE_SECONDS = 20;
     let closeCountdown = AUTO_CLOSE_SECONDS;
-
-    const existingCountdown = document.getElementById('close-countdown');
-    if (existingCountdown) existingCountdown.remove();
 
     // Create countdown display element
     const countdownEl = document.createElement('div');
     countdownEl.id = 'close-countdown';
     countdownEl.className = 'close-countdown';
     countdownEl.style.cssText = 'text-align: center; margin-top: 15px; font-size: 0.9rem; color: #888;';
-    countdownEl.textContent = `Auto-close in ${closeCountdown}s...`;
+    countdownEl.textContent = `Returning to tournament in ${closeCountdown}s...`;
 
     // Insert after celebration-details
     details.parentNode.insertBefore(countdownEl, details.nextSibling);
@@ -1673,15 +1814,21 @@ function showCelebration() {
         closeCountdown--;
         if (closeCountdown <= 0) {
             clearInterval(countdownInterval);
+            window._celebrationCountdownInterval = null;
+            if (window._celebrationConfettiInterval) {
+                clearInterval(window._celebrationConfettiInterval);
+                window._celebrationConfettiInterval = null;
+            }
             gameChannel.postMessage({ type: 'GAME_CLOSED', gameId: gameId });
-            window.location.href = 'index.html';
+            window.location.href = '/';
         } else {
-            countdownEl.textContent = `Auto-close in ${closeCountdown}s...`;
+            countdownEl.textContent = `Returning to tournament in ${closeCountdown}s...`;
             if (closeCountdown <= 5) {
                 countdownEl.style.color = '#ff6b6b';
             }
         }
     }, 1000);
+    window._celebrationCountdownInterval = countdownInterval;
 
     // Prepare player data for ranking (supports 2, 3, and 4 player games)
     let ranked = [];
@@ -1719,12 +1866,13 @@ function showCelebration() {
     }
 
     // Generate Cards
+    const usesClocks = gameUsesClocks(gameState);
     let html = '';
     ranked.forEach((entry, idx) => {
         const cardClass = idx === 0 ? 'gold' : (idx === 1 ? 'silver' : 'bronze');
         const medal = !gameState.winner ? '🤝' : (idx === 0 ? '🥇' : (idx === 1 ? '🥈' : '🥉'));
         const posLabel = !gameState.winner ? 'Draw' : (idx === 0 ? 'Winner' : `Place #${idx + 1}`);
-        const timeText = `${formatTimeMsObj(entry.time || 0)} left`;
+        const timeText = usesClocks ? `${formatTimeMsObj(entry.time || 0)} left` : 'Real-time';
         html += `
             <div class="result-card ${cardClass}">
                 <span class="result-medal">${medal}</span>
@@ -1765,11 +1913,14 @@ function showCelebration() {
 
     // Periodic confetti blasts
     const confettiInterval = setInterval(createConfetti, 3000);
+    window._celebrationConfettiInterval = confettiInterval;
 
     // Setup close button
     closeBtn.onclick = () => {
         clearInterval(confettiInterval);
         clearInterval(countdownInterval);
+        window._celebrationConfettiInterval = null;
+        window._celebrationCountdownInterval = null;
         gameChannel.postMessage({ type: 'GAME_CLOSED', gameId: gameId });
         if (window.opener) {
             window.close();
@@ -1934,13 +2085,13 @@ declineDrawBtn.addEventListener('click', async () => {
 
 // Return to tournament
 returnBtn.addEventListener('click', () => {
-    window.location.href = 'index.html';
+    window.location.href = '/';
 });
 
 const actionsReturnBtn = document.getElementById('actions-return-btn');
 if (actionsReturnBtn) {
     actionsReturnBtn.addEventListener('click', () => {
-        window.location.href = 'index.html';
+        window.location.href = '/';
     });
 }
 
@@ -1987,29 +2138,13 @@ function updateBoardOrientation() {
     if (boardArea && opponentBar && playerBar && mobileTournamentTime && boardContainer && moveNavigation) {
         boardArea.style.display = 'flex';
         boardArea.style.flexDirection = 'column';
+        // Keep fixed visual layout: opponentBar on top, playerBar on bottom.
+        // updateMobilePlayerBars() assigns White/Black contents based on isFlipped.
+        opponentBar.style.order = 1;
         mobileTournamentTime.style.order = 2;
         boardContainer.style.order = 3;
         moveNavigation.style.order = 4;
-        
-        const isPlayerBlack = getMyPlayerColor() === 'black';
-        
-        if (isFlipped) {
-            if (isPlayerBlack) {
-                playerBar.style.order = 5;
-                opponentBar.style.order = 1;
-            } else {
-                playerBar.style.order = 1;
-                opponentBar.style.order = 5;
-            }
-        } else {
-            if (isPlayerBlack) {
-                playerBar.style.order = 1;
-                opponentBar.style.order = 5;
-            } else {
-                playerBar.style.order = 5;
-                opponentBar.style.order = 1;
-            }
-        }
+        playerBar.style.order = 5;
     }
 }
 
@@ -2018,11 +2153,13 @@ flipBtn.addEventListener('click', () => {
     reorderSquaresForFlip();
     updateBoard();
     updateBoardOrientation();
+    updateMobilePlayerBars();
 });
 
 // Update timer display with abbreviated format (h, m, s, ms)
 function updateTimerDisplay(element, ms) {
-    const totalMs = Math.max(0, ms);
+    if (!element) return;
+    const totalMs = Math.max(0, Math.floor(Number(ms) || 0));
     const hours = Math.floor(totalMs / 3600000);
     const minutes = Math.floor((totalMs % 3600000) / 60000);
     const seconds = Math.floor((totalMs % 60000) / 1000);
@@ -2036,22 +2173,85 @@ function updateTimerDisplay(element, ms) {
 
     element.textContent = parts.join(' ');
 
-    if (ms < 30000) {
+    if (totalMs < 30000) {
         element.style.color = '#ff4444';
     } else {
         element.style.color = '';
     }
 }
 
+// Keep 2-player desktop and mobile clock displays, visibility, and time-scramble highlights in sync
+function syncClockDisplays() {
+    if (!gameState) return;
+    const isMultiPlayer = Array.isArray(gameState.players) && gameState.players.length > 2;
+    if (isMultiPlayer) return;
+
+    const usesClocks = gameUsesClocks(gameState);
+    const whiteEl = document.querySelector('.white-player');
+    const blackEl = document.querySelector('.black-player');
+    const playerBar = document.querySelector('.player-bar');
+    const opponentBar = document.querySelector('.opponent-bar');
+
+    if (!usesClocks) {
+        document.querySelectorAll('.timer-display, .timer-mobile').forEach(el => {
+            el.style.display = 'none';
+        });
+        if (whiteEl) whiteEl.classList.remove('time-scramble');
+        if (blackEl) blackEl.classList.remove('time-scramble');
+        if (turnIndicator) turnIndicator.classList.remove('time-scramble');
+        if (playerBar) playerBar.classList.remove('time-scramble');
+        if (opponentBar) opponentBar.classList.remove('time-scramble');
+        return;
+    }
+
+    document.querySelectorAll('.timer-display, .timer-mobile').forEach(el => {
+        el.style.display = '';
+    });
+
+    // Desktop timers
+    updateTimerDisplay(whiteTimer, gameState.whiteTimeRemaining);
+    updateTimerDisplay(blackTimer, gameState.blackTimeRemaining);
+
+    // Mobile timers follow board orientation: bottom bar = White when !isFlipped, Black when isFlipped
+    const showWhiteOnBottom = !isFlipped;
+    const mobilePlayerTimer = document.getElementById('mobile-player-timer');
+    const mobileOpponentTimer = document.getElementById('mobile-opponent-timer');
+    if (showWhiteOnBottom) {
+        updateTimerDisplay(mobilePlayerTimer, gameState.whiteTimeRemaining);
+        updateTimerDisplay(mobileOpponentTimer, gameState.blackTimeRemaining);
+    } else {
+        updateTimerDisplay(mobilePlayerTimer, gameState.blackTimeRemaining);
+        updateTimerDisplay(mobileOpponentTimer, gameState.whiteTimeRemaining);
+    }
+
+    // Keep time-scramble classes in sync across desktop and mobile
+    const activeTimeMs = gameState.isWhiteTurn ? gameState.whiteTimeRemaining : gameState.blackTimeRemaining;
+    const isScramble = activeTimeMs < 180000;
+
+    if (whiteEl) whiteEl.classList.toggle('time-scramble', gameState.isWhiteTurn && isScramble);
+    if (blackEl) blackEl.classList.toggle('time-scramble', !gameState.isWhiteTurn && isScramble);
+    if (turnIndicator) turnIndicator.classList.toggle('time-scramble', isScramble);
+
+    const isBottomSideActive = showWhiteOnBottom ? gameState.isWhiteTurn : !gameState.isWhiteTurn;
+    if (playerBar) playerBar.classList.toggle('time-scramble', isBottomSideActive && isScramble);
+    if (opponentBar) opponentBar.classList.toggle('time-scramble', !isBottomSideActive && isScramble);
+}
+
 // Client-side timer for smooth updates
 function startClientTimer() {
     if (timerInterval) clearInterval(timerInterval);
+    timerInterval = null;
+
+    if (!gameState || gameState.isGameOver || gameState.secretSetupPhase || !gameUsesClocks(gameState)) {
+        return;
+    }
 
     lastTickTime = Date.now();
 
     timerInterval = setInterval(() => {
-        if (!gameState || gameState.isGameOver || gameState.secretSetupPhase) return;
-        if (String(gameState.variant || '').includes('kungfu')) return;
+        if (!gameState || gameState.isGameOver || gameState.secretSetupPhase || !gameUsesClocks(gameState)) {
+            return;
+        }
 
         const now = Date.now();
         const delta = now - lastTickTime;
@@ -2061,7 +2261,7 @@ function startClientTimer() {
         const isMultiPlayer = Array.isArray(gameState.players) && gameState.players.length > 2;
 
         if (isMultiPlayer && gameState.timeRemaining && gameState.timeRemaining[activeColor] !== undefined) {
-            gameState.timeRemaining[activeColor] -= delta;
+            gameState.timeRemaining[activeColor] = Math.max(0, gameState.timeRemaining[activeColor] - delta);
             const mpEl = document.getElementById(`mp-timer-${activeColor}`);
             if (mpEl) updateTimerDisplay(mpEl, gameState.timeRemaining[activeColor]);
             const isScramble = gameState.timeRemaining[activeColor] < 180000;
@@ -2070,38 +2270,12 @@ function startClientTimer() {
         }
 
         if (gameState.isWhiteTurn) {
-            gameState.whiteTimeRemaining -= delta;
-            updateTimerDisplay(whiteTimer, gameState.whiteTimeRemaining);
+            gameState.whiteTimeRemaining = Math.max(0, gameState.whiteTimeRemaining - delta);
         } else {
-            gameState.blackTimeRemaining -= delta;
-            updateTimerDisplay(blackTimer, gameState.blackTimeRemaining);
+            gameState.blackTimeRemaining = Math.max(0, gameState.blackTimeRemaining - delta);
         }
 
-        // Keep time-scramble classes in sync during smooth tick
-        const activeTimeMs = gameState.isWhiteTurn ? gameState.whiteTimeRemaining : gameState.blackTimeRemaining;
-        const isScramble = activeTimeMs < 180000;
-
-        // Desktop player cards
-        const whiteEl = document.querySelector('.white-player');
-        const blackEl = document.querySelector('.black-player');
-        if (whiteEl) whiteEl.classList.toggle('time-scramble', gameState.isWhiteTurn && isScramble);
-        if (blackEl) blackEl.classList.toggle('time-scramble', !gameState.isWhiteTurn && isScramble);
-
-        // Turn indicator
-        if (turnIndicator) turnIndicator.classList.toggle('time-scramble', isScramble);
-
-        // Mobile bars
-        const playerBar = document.querySelector('.player-bar');
-        const opponentBar = document.querySelector('.opponent-bar');
-        if (playerBar && opponentBar) {
-            if (playerBar.classList.contains('active')) {
-                playerBar.classList.toggle('time-scramble', isScramble);
-                opponentBar.classList.remove('time-scramble');
-            } else {
-                opponentBar.classList.toggle('time-scramble', isScramble);
-                playerBar.classList.remove('time-scramble');
-            }
-        }
+        syncClockDisplays();
     }, 100);
 }
 
@@ -2138,13 +2312,20 @@ function updateTournamentTimer() {
     }
 }
 
-// Initialize only after the page has fully loaded
-// This prevents the browser from thinking the page is still loading (tab spinner)
-// if the fetch requests take time or overlap.
-window.addEventListener('load', () => {
+// Initialize once the page has fully loaded (or immediately if already loaded)
+let pollingInitialized = false;
+function initGamePolling() {
+    if (missingGameId || pollingInitialized) return;
+    pollingInitialized = true;
     updateGameState();
     updateInterval = setInterval(updateGameState, 1000);
-});
+}
+
+if (document.readyState === 'complete') {
+    initGamePolling();
+} else {
+    window.addEventListener('load', initGamePolling);
+}
 
 // Material values for pieces
 const MATERIAL_VALUES = {
@@ -2325,15 +2506,17 @@ function updateMobilePlayerBars() {
 
     if (!mobileOpponentName) return; // Mobile elements don't exist
 
-    // Determine who is opponent and who is current player
+    // Bottom bar matches board bottom: White when !isFlipped, Black when isFlipped
     const myColor = getMyPlayerColor();
     const spectator = window.isSpectatorMode();
-    const amIWhite = myColor !== 'black';
     const p1You = (!spectator && myColor === 'white') ? ' (You)' : '';
     const p2You = (!spectator && myColor === 'black') ? ' (You)' : '';
-
-    // If board is flipped, swap the display
-    const showWhiteOnBottom = amIWhite !== isFlipped;
+    const showWhiteOnBottom = !isFlipped;
+    const usesClocks = gameUsesClocks(gameState);
+    const playerBar = document.querySelector('.player-bar');
+    const opponentBar = document.querySelector('.opponent-bar');
+    const playerAvatar = document.querySelector('.player-bar .player-avatar');
+    const opponentAvatar = document.querySelector('.opponent-bar .player-avatar');
 
     // Calculate material difference
     const materialDiff = calculateMaterialDifference();
@@ -2354,14 +2537,21 @@ function updateMobilePlayerBars() {
 
     if (showWhiteOnBottom) {
         // White on bottom (player bar), Black on top (opponent bar)
-        mobilePlayerName.textContent = gameState.player1 + p1You;
+        mobilePlayerName.textContent = (gameState.player1 || 'Player 1') + p1You;
         mobilePlayerElo.textContent = gameState.player1Elo ? `(${Math.round(gameState.player1Elo)})` : '';
         if (mobilePlayerColor) mobilePlayerColor.textContent = '(White)';
-        document.getElementById('mobile-player-captured').innerHTML = document.getElementById('white-captured').innerHTML;
+        if (playerAvatar) {
+            playerAvatar.src = 'pieces/white-pawn.png';
+            playerAvatar.alt = 'White pawn';
+        }
 
-        mobileOpponentName.textContent = gameState.player2 + p2You;
+        mobileOpponentName.textContent = (gameState.player2 || 'Player 2') + p2You;
         mobileOpponentElo.textContent = gameState.player2Elo ? `(${Math.round(gameState.player2Elo)})` : '';
         if (mobileOpponentColor) mobileOpponentColor.textContent = '(Black)';
+        if (opponentAvatar) {
+            opponentAvatar.src = 'pieces/black-pawn.png';
+            opponentAvatar.alt = 'Black pawn';
+        }
 
         // Material advantage
         if (mobilePlayerMaterial && mobileOpponentMaterial) {
@@ -2396,24 +2586,23 @@ function updateMobilePlayerBars() {
                 .join('');
             safeUpdateHtml(mobileOpponentCaptured, newHtml);
         }
-
-        // Timers
-        updateTimerDisplay(mobilePlayerTimer, gameState.whiteTimeRemaining);
-        updateTimerDisplay(mobileOpponentTimer, gameState.blackTimeRemaining);
-
-        // Active player highlight
-        document.querySelector('.player-bar').classList.toggle('active', gameState.isWhiteTurn);
-        document.querySelector('.opponent-bar').classList.toggle('active', !gameState.isWhiteTurn);
     } else {
         // Black on bottom (player bar), White on top (opponent bar)
-        mobilePlayerName.textContent = gameState.player2 + p2You;
+        mobilePlayerName.textContent = (gameState.player2 || 'Player 2') + p2You;
         mobilePlayerElo.textContent = gameState.player2Elo ? `(${Math.round(gameState.player2Elo)})` : '';
         if (mobilePlayerColor) mobilePlayerColor.textContent = '(Black)';
-        document.getElementById('mobile-player-captured').innerHTML = document.getElementById('black-captured').innerHTML;
+        if (playerAvatar) {
+            playerAvatar.src = 'pieces/black-pawn.png';
+            playerAvatar.alt = 'Black pawn';
+        }
 
-        mobileOpponentName.textContent = gameState.player1 + p1You;
+        mobileOpponentName.textContent = (gameState.player1 || 'Player 1') + p1You;
         mobileOpponentElo.textContent = gameState.player1Elo ? `(${Math.round(gameState.player1Elo)})` : '';
         if (mobileOpponentColor) mobileOpponentColor.textContent = '(White)';
+        if (opponentAvatar) {
+            opponentAvatar.src = 'pieces/white-pawn.png';
+            opponentAvatar.alt = 'White pawn';
+        }
 
         // Material advantage
         if (mobilePlayerMaterial && mobileOpponentMaterial) {
@@ -2448,26 +2637,52 @@ function updateMobilePlayerBars() {
                 .join('');
             safeUpdateHtml(mobileOpponentCaptured, newHtml);
         }
-
-        // Timers
-        updateTimerDisplay(mobilePlayerTimer, gameState.blackTimeRemaining);
-        updateTimerDisplay(mobileOpponentTimer, gameState.whiteTimeRemaining);
-
-        // Active player highlight
-        document.querySelector('.player-bar').classList.toggle('active', !gameState.isWhiteTurn);
-        document.querySelector('.opponent-bar').classList.toggle('active', gameState.isWhiteTurn);
     }
 
-    // Update variant badge
+    // Active player highlight
+    if (!usesClocks) {
+        if (playerBar) {
+            playerBar.classList.remove('active');
+            playerBar.classList.remove('time-scramble');
+        }
+        if (opponentBar) {
+            opponentBar.classList.remove('active');
+            opponentBar.classList.remove('time-scramble');
+        }
+    } else {
+        const isBottomSideActive = showWhiteOnBottom ? gameState.isWhiteTurn : !gameState.isWhiteTurn;
+        if (playerBar) playerBar.classList.toggle('active', isBottomSideActive);
+        if (opponentBar) opponentBar.classList.toggle('active', !isBottomSideActive);
+    }
+
+    // Sync timer text, visibility, and time-scramble highlights
+    syncClockDisplays();
+
+    // Update variant badge (supports comma-separated multi-variants and all TAT 2 geometries)
     if (mobileVariantBadge && gameState.variant && gameState.variant !== 'standard') {
         const variants = {
             'freestyle': '960',
             'kungfu': '⚡KF',
             'crazyhouse': '🏠',
-            'kingofthehill': '⛰️'
+            'kingofthehill': '⛰️ KOTH',
+            'atomic': '💥 Atomic',
+            'secret': '🕵️',
+            'fogofwar': '🌫️',
+            '4player': '4P',
+            '3player_hex': '3-Hex',
+            '2player_hex': '2-Hex',
+            '6x6': '6×6',
+            '6x6_same_bishop': '6×6B',
+            '4x4': '4×4',
+            '4x4_pawn_center': '4×4P'
         };
-        mobileVariantBadge.textContent = variants[gameState.variant] || gameState.variant;
-        mobileVariantBadge.style.display = 'inline';
+        const labels = String(gameState.variant)
+            .split(',')
+            .map(v => v.trim())
+            .filter(v => v && v !== 'standard')
+            .map(v => variants[v] || v);
+        mobileVariantBadge.textContent = labels.join(' + ');
+        mobileVariantBadge.style.display = labels.length > 0 ? 'inline' : 'none';
     } else if (mobileVariantBadge) {
         mobileVariantBadge.style.display = 'none';
     }

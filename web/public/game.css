@@ -1,4 +1,4 @@
-@import url('style.css');
+@import url('style.css?v=14');
 
 /* Mobile-only elements - hidden by default on desktop */
 .mobile-tournament-time,
@@ -334,6 +334,10 @@
         width: 60px;
         height: 60px;
         font-size: 2.5rem;
+    }
+
+    .variant-rule-banner {
+        max-width: 534px;
     }
 }
 
@@ -701,6 +705,124 @@
             #558b55 100%) !important;
 }
 
+/* Variant Rule Banner (explains active variant/geometry rules above the board) */
+.variant-rule-banner {
+    display: none;
+    width: 100%;
+    max-width: 694px;
+    margin-bottom: 0.75rem;
+    padding: 0.7rem 1rem;
+    border-radius: 0.65rem;
+    align-items: center;
+    gap: 0.65rem;
+    font-size: 0.95rem;
+    line-height: 1.4;
+    box-sizing: border-box;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+
+.variant-rule-banner.visible {
+    display: flex;
+}
+
+.variant-rule-banner code {
+    background: rgba(0, 0, 0, 0.3);
+    padding: 0.1rem 0.35rem;
+    border-radius: 4px;
+    font-weight: 700;
+}
+
+.variant-rule-banner .koth-swatch {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    border-radius: 3px;
+    background: linear-gradient(135deg, #a8dba8 0%, #558b55 100%);
+    border: 1.5px solid #22c55e;
+    box-shadow: inset 0 0 4px rgba(34, 197, 94, 0.6);
+    flex-shrink: 0;
+}
+
+.variant-rule-banner.koth {
+    background: rgba(20, 83, 45, 0.92);
+    border: 2px solid #22c55e;
+    color: #f0fdf4;
+}
+
+.variant-rule-banner.koth code {
+    color: #bbf7d0;
+}
+
+.variant-rule-banner.freestyle {
+    background: rgba(30, 58, 138, 0.92);
+    border: 2px solid #3b82f6;
+    color: #eff6ff;
+}
+
+.variant-rule-banner.freestyle code {
+    color: #bfdbfe;
+}
+
+.variant-rule-banner.kungfu {
+    background: rgba(124, 45, 18, 0.92);
+    border: 2px solid #ff4500;
+    color: #fff7ed;
+}
+
+.variant-rule-banner.kungfu code {
+    color: #fed7aa;
+}
+
+.variant-rule-banner.crazyhouse {
+    background: rgba(88, 28, 135, 0.92);
+    border: 2px solid #a855f7;
+    color: #faf5ff;
+}
+
+.variant-rule-banner.crazyhouse code {
+    color: #e9d5ff;
+}
+
+.variant-rule-banner.atomic {
+    background: rgba(127, 29, 29, 0.92);
+    border: 2px solid #dc2626;
+    color: #fef2f2;
+}
+
+.variant-rule-banner.atomic code {
+    color: #fecaca;
+}
+
+.variant-rule-banner.secret {
+    background: rgba(76, 29, 149, 0.92);
+    border: 2px solid #8b5cf6;
+    color: #f5f3ff;
+}
+
+.variant-rule-banner.secret code {
+    color: #ddd6fe;
+}
+
+.variant-rule-banner.fogofwar {
+    background: rgba(30, 41, 59, 0.92);
+    border: 2px solid #64748b;
+    color: #f8fafc;
+}
+
+.variant-rule-banner.fogofwar code {
+    color: #cbd5e1;
+}
+
+.variant-rule-banner.geometry {
+    background: rgba(15, 118, 110, 0.92);
+    border: 2px solid #14b8a6;
+    color: #f0fdfa;
+}
+
+.variant-rule-banner.geometry code {
+    color: #99f6e4;
+}
+
 /* ==================== Mobile Chess.com-Style Layout ==================== */
 
 /* Hide mobile elements on desktop */
@@ -766,6 +888,9 @@
         gap: 1rem;
         border-bottom: 1px solid rgba(255, 255, 255, 0.1);
         min-height: 50px;
+        width: 100%;
+        max-width: 100%;
+        box-sizing: border-box;
     }
 
     .mobile-back {
@@ -810,6 +935,9 @@
         /* Reverted to orange as requested */
         padding-top: 10px;
         /* Small buffer */
+        width: 100%;
+        max-width: 100%;
+        box-sizing: border-box;
     }
 
     /* Mobile Player Bars - Compact */
@@ -821,6 +949,9 @@
         background: var(--bg-dark);
         gap: 0.5rem;
         border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        width: 100%;
+        max-width: 100%;
+        box-sizing: border-box;
     }
 
     .player-avatar {
@@ -890,6 +1021,9 @@
         background: var(--bg-dark);
         color: var(--text);
         font-size: 0.9rem;
+        width: 100%;
+        max-width: 100%;
+        box-sizing: border-box;
     }
 
     .mobile-tournament-time #mobile-tournament-timer {
@@ -959,6 +1093,23 @@
     }
 
     /* Board container - edge to edge */
+    .variant-rule-banner {
+        max-width: 100%;
+        margin-bottom: 0.25rem;
+        padding: 0.45rem 0.75rem;
+        border-radius: 0;
+        border-left: none;
+        border-right: none;
+        font-size: 0.82rem;
+        line-height: 1.3;
+        gap: 0.5rem;
+    }
+
+    .variant-rule-banner .koth-swatch {
+        width: 15px;
+        height: 15px;
+    }
+
     .board-container {
         width: 100%;
         display: flex;
@@ -972,7 +1123,7 @@
         --available-height: calc(100vh - 325px);
         --available-height: calc(100svh - 325px);
         /* Use smaller of viewport width or available height for square size */
-        --square-size: min(calc(100vw / 8), calc(var(--available-height) / 8));
+        --square-size: min(calc((100vw - 68px) / 8), calc(var(--available-height) / 8));
         grid-template-columns: repeat(8, var(--square-size));
         grid-template-rows: repeat(8, var(--square-size));
         border-radius: 0;
@@ -1339,6 +1490,17 @@
     top: auto;
     bottom: 3px;
 }
+
+@media (max-width: 600px) {
+    .eval-bar-container {
+        width: 28px;
+    }
+
+    .eval-bar-text {
+        font-size: 10px;
+    }
+}
+
 body.is-dragging .square:not(.dragging) .piece {
     pointer-events: none;
 }

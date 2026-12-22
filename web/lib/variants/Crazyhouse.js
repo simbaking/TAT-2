@@ -70,6 +70,7 @@ class Crazyhouse extends BaseVariant {
             notation: dropNotation
         });
 
+        this.game.applyClockUpdateForMove(color);
         this.game.nextTurn();
         this.game.lastMoveTime = Date.now();
 

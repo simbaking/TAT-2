@@ -3,48 +3,109 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.file.*;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.GZIPInputStream;
 
 public class ServerRestarter {
 
-    private static final int PORT = 3000;
+    private static final int DEFAULT_PORT = 3000;
+    private static int port = resolveInitialPort();
     private static Process serverProcess;
-    
+
     // OS Detection
     private static final String OS_NAME = System.getProperty("os.name").toLowerCase();
     private static final boolean IS_WINDOWS = OS_NAME.contains("win");
     private static final boolean IS_MAC = OS_NAME.contains("mac");
     private static final boolean IS_LINUX = OS_NAME.contains("nux") || OS_NAME.contains("nix");
-    
-    // Node.js version and download URLs
-    private static final String NODE_VERSION = "18.16.0";
+
+    // Node.js version and download URLs (mongodb driver requires >= 20.19.0)
+    private static final String NODE_VERSION = "22.14.0";
     private static final String NODE_DIR_NAME = getNodeDirName();
     private static final String NODE_DOWNLOAD_URL = getNodeDownloadUrl();
-    
+
     private static String nodePath = null;
     private static String npmPath = null;
 
+    private static int resolveInitialPort() {
+        String envPort = System.getenv("PORT");
+        if (envPort != null && !envPort.trim().isEmpty()) {
+            try {
+                int parsed = Integer.parseInt(envPort.trim());
+                if (parsed > 0 && parsed <= 65535) {
+                    return parsed;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return DEFAULT_PORT;
+    }
+
+    private static void stopServerProcess() {
+        if (serverProcess != null && serverProcess.isAlive()) {
+            System.out.println("\nStopping Node.js server...");
+            serverProcess.destroy();
+            try {
+                if (!serverProcess.waitFor(3, TimeUnit.SECONDS)) {
+                    serverProcess.destroyForcibly();
+                    serverProcess.waitFor(2, TimeUnit.SECONDS);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                serverProcess.destroyForcibly();
+            }
+        }
+    }
+
     public static void main(String[] args) {
+        boolean checkOnly = false;
+        if (args != null) {
+            for (String arg : args) {
+                if ("--check-only".equals(arg)) {
+                    checkOnly = true;
+                } else {
+                    try {
+                        int parsed = Integer.parseInt(arg.trim());
+                        if (parsed > 0 && parsed <= 65535) {
+                            port = parsed;
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+        }
+
+        Runtime.getRuntime().addShutdownHook(new Thread(ServerRestarter::stopServerProcess, "server-shutdown-hook"));
+
         System.out.println("╔══════════════════════════════════════════╗");
         System.out.println("║     Chess Server Setup & Restarter       ║");
         System.out.println("╚══════════════════════════════════════════╝");
         System.out.println("Operating System: " + System.getProperty("os.name"));
         System.out.println("Architecture: " + System.getProperty("os.arch"));
+        System.out.println("Target Port: " + port);
         System.out.println();
 
         try {
             // Step 1: Ensure Node.js is available
             if (!ensureNodeInstalled()) {
-                System.err.println("FATAL: Could not set up Node.js. Exiting.");
+                System.err.println("FATAL: Could not set up compatible Node.js (>= 20.19.0). Exiting.");
+                if (checkOnly) System.exit(1);
                 return;
             }
 
             // Step 2: Ensure npm dependencies are installed
             if (!ensureDependenciesInstalled()) {
                 System.err.println("FATAL: Could not install dependencies. Exiting.");
+                if (checkOnly) System.exit(1);
+                return;
+            }
+
+            if (checkOnly) {
+                String detectedVersion = getNodeVersion(nodePath);
+                System.out.println("\n✓ Check passed! Node: " + nodePath + " (" + detectedVersion + "), Port: " + port);
                 return;
             }
 
@@ -53,23 +114,25 @@ public class ServerRestarter {
             startServer();
 
             // Keep running for restart capability
-            System.out.println("\n✓ Server started successfully!");
-            System.out.println("Press Enter to restart, or Ctrl+C to exit.");
-            
+            System.out.println("\n✓ Server started successfully at http://localhost:" + port);
+            System.out.println("Press Enter to restart, or Stop/Ctrl+C to exit.");
+
             BufferedReader consoleReader = new BufferedReader(new InputStreamReader(System.in));
             while (true) {
                 String input = consoleReader.readLine();
-                if (input != null) {
-                    System.out.println("\nRestarting server...");
-                    killExistingServer();
-                    startServer();
-                    System.out.println("✓ Server restarted. Press Enter to restart again.");
+                if (input == null) {
+                    break;
                 }
+                System.out.println("\nRestarting server...");
+                killExistingServer();
+                startServer();
+                System.out.println("✓ Server restarted at http://localhost:" + port + ". Press Enter to restart again.");
             }
 
         } catch (Exception e) {
             System.err.println("Error: " + e.getMessage());
             e.printStackTrace();
+            if (checkOnly) System.exit(1);
         }
     }
 
@@ -103,36 +166,140 @@ public class ServerRestarter {
         }
     }
 
+    private static String getNodeVersion(String candidateNodePath) {
+        try {
+            ProcessBuilder pb = new ProcessBuilder(candidateNodePath, "-v");
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                String line = reader.readLine();
+                int exitCode = p.waitFor();
+                if (exitCode == 0 && line != null) {
+                    return line.trim();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static int[] parseSemver(String versionStr) {
+        if (versionStr == null) return null;
+        String clean = versionStr.trim();
+        if (clean.startsWith("v") || clean.startsWith("V")) {
+            clean = clean.substring(1);
+        }
+        String[] parts = clean.split("\\.");
+        if (parts.length < 2) return null;
+        try {
+            int major = Integer.parseInt(parts[0].replaceAll("[^0-9].*$", ""));
+            int minor = Integer.parseInt(parts[1].replaceAll("[^0-9].*$", ""));
+            int patch = parts.length > 2 ? Integer.parseInt(parts[2].replaceAll("[^0-9].*$", "")) : 0;
+            return new int[] { major, minor, patch };
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static boolean isCompatibleNode(String candidateNodePath) {
+        int[] ver = parseSemver(getNodeVersion(candidateNodePath));
+        if (ver == null) return false;
+        return ver[0] > 20 || (ver[0] == 20 && ver[1] >= 19);
+    }
+
+    private static void useNodeBinary(File nodeFile) {
+        nodePath = nodeFile.getAbsolutePath();
+        String npmExeName = IS_WINDOWS ? "npm.cmd" : "npm";
+        File siblingNpm = new File(nodeFile.getParentFile(), npmExeName);
+        if (siblingNpm.exists()) {
+            npmPath = siblingNpm.getAbsolutePath();
+        } else {
+            npmPath = IS_WINDOWS ? "npm.cmd" : "npm";
+        }
+    }
+
+    private static File findHighestCompatibleNvmNode(File nvmVersionsDir) {
+        if (nvmVersionsDir == null || !nvmVersionsDir.isDirectory()) return null;
+        File[] dirs = nvmVersionsDir.listFiles(File::isDirectory);
+        if (dirs == null || dirs.length == 0) return null;
+
+        Arrays.sort(dirs, (a, b) -> {
+            int[] va = parseSemver(a.getName());
+            int[] vb = parseSemver(b.getName());
+            if (va == null && vb == null) return b.getName().compareTo(a.getName());
+            if (va == null) return 1;
+            if (vb == null) return -1;
+            for (int i = 0; i < 3; i++) {
+                if (va[i] != vb[i]) return Integer.compare(vb[i], va[i]);
+            }
+            return 0;
+        });
+
+        String nodeRel = IS_WINDOWS ? "node.exe" : "bin" + File.separator + "node";
+        for (File dir : dirs) {
+            File candidate = new File(dir, nodeRel);
+            if (candidate.exists() && isCompatibleNode(candidate.getAbsolutePath())) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
     private static boolean ensureNodeInstalled() {
-        System.out.println("[1/3] Checking for Node.js...");
-        
-        // Check local node_runtime first
+        System.out.println("[1/3] Checking for compatible Node.js (>= 20.19.0)...");
+
+        // 1. Check system PATH
+        if (isCommandAvailable("node") && isCompatibleNode("node")) {
+            nodePath = "node";
+            npmPath = IS_WINDOWS ? "npm.cmd" : "npm";
+            System.out.println("  ✓ Found Node.js in system PATH (" + getNodeVersion("node") + ")");
+            return true;
+        }
+
+        // 2. Check common install locations (for Eclipse launched from Dock/Finder without shell PATH)
+        String userHome = System.getProperty("user.home", "");
+        File nvmDir = new File(userHome, ".nvm" + File.separator + "versions" + File.separator + "node");
+        File nvmNode = findHighestCompatibleNvmNode(nvmDir);
+        if (nvmNode != null) {
+            useNodeBinary(nvmNode);
+            System.out.println("  ✓ Found NVM Node.js: " + nodePath + " (" + getNodeVersion(nodePath) + ")");
+            return true;
+        }
+
+        List<String> commonPaths = new ArrayList<>();
+        if (IS_WINDOWS) {
+            commonPaths.add("C:\\Program Files\\nodejs\\node.exe");
+        } else {
+            commonPaths.add("/opt/homebrew/bin/node");
+            commonPaths.add("/usr/local/bin/node");
+            if (!userHome.isEmpty()) {
+                commonPaths.add(userHome + "/.volta/bin/node");
+                commonPaths.add(userHome + "/.fnm/current/bin/node");
+                commonPaths.add(userHome + "/.asdf/shims/node");
+            }
+        }
+        for (String candidatePath : commonPaths) {
+            File candidate = new File(candidatePath);
+            if (candidate.exists() && isCompatibleNode(candidate.getAbsolutePath())) {
+                useNodeBinary(candidate);
+                System.out.println("  ✓ Found Node.js: " + nodePath + " (" + getNodeVersion(nodePath) + ")");
+                return true;
+            }
+        }
+
+        // 3. Check local node_runtime (only if compatible >= 20.19.0)
         File nodeRuntimeDir = new File("node_runtime");
         File localNodeDir = new File(nodeRuntimeDir, NODE_DIR_NAME);
-        
         String nodeExe = IS_WINDOWS ? "node.exe" : "bin/node";
-        String npmExe = IS_WINDOWS ? "npm.cmd" : "bin/npm";
-        
         File localNode = new File(localNodeDir, nodeExe);
-        File localNpm = new File(localNodeDir, npmExe);
-        
-        if (localNode.exists()) {
-            nodePath = localNode.getAbsolutePath();
-            npmPath = localNpm.getAbsolutePath();
-            System.out.println("  ✓ Found local Node.js: " + nodePath);
+        if (localNode.exists() && isCompatibleNode(localNode.getAbsolutePath())) {
+            useNodeBinary(localNode);
+            System.out.println("  ✓ Found local Node.js: " + nodePath + " (" + getNodeVersion(nodePath) + ")");
             return true;
         }
-        
-        // Check system PATH
-        if (isCommandAvailable("node")) {
-            nodePath = "node";
-            npmPath = "npm";
-            System.out.println("  ✓ Found Node.js in system PATH");
-            return true;
-        }
-        
-        // Need to download Node.js
-        System.out.println("  ✗ Node.js not found. Downloading...");
+
+        // 4. Need to download Node.js
+        System.out.println("  ✗ Compatible Node.js (>= 20.19.0) not found. Downloading v" + NODE_VERSION + "...");
         return downloadAndExtractNode(nodeRuntimeDir, localNodeDir);
     }
 
@@ -416,7 +583,9 @@ public class ServerRestarter {
             // Check if key dependencies exist
             File express = new File(nodeModules, "express");
             File nodemailer = new File(nodeModules, "nodemailer");
-            if (express.exists() && nodemailer.exists()) {
+            File mongodb = new File(nodeModules, "mongodb");
+            File dotenv = new File(nodeModules, "dotenv");
+            if (express.exists() && nodemailer.exists() && mongodb.exists() && dotenv.exists()) {
                 System.out.println("  ✓ Dependencies already installed");
                 return true;
             }
@@ -472,19 +641,19 @@ public class ServerRestarter {
     // ==================== Server Management ====================
 
     private static void killExistingServer() {
-        System.out.println("[3/3] Checking for existing server on port " + PORT + "...");
+        System.out.println("[3/3] Checking for existing server on port " + port + "...");
         try {
             List<String> pids = new ArrayList<>();
 
             if (IS_WINDOWS) {
                 ProcessBuilder pb = new ProcessBuilder("cmd.exe", "/c", 
-                    "netstat -ano | findstr :" + PORT);
+                    "netstat -ano | findstr :" + port);
                 Process netstat = pb.start();
                 BufferedReader reader = new BufferedReader(new InputStreamReader(netstat.getInputStream()));
                 String line;
                 while ((line = reader.readLine()) != null) {
                     line = line.trim();
-                    if (line.contains(":" + PORT) && line.contains("LISTENING")) {
+                    if (line.contains(":" + port) && line.contains("LISTENING")) {
                         String[] parts = line.split("\\s+");
                         if (parts.length >= 5) {
                             String pid = parts[parts.length - 1];
@@ -501,7 +670,7 @@ public class ServerRestarter {
                     new ProcessBuilder("taskkill", "/F", "/PID", pid).start().waitFor();
                 }
             } else {
-                ProcessBuilder pb = new ProcessBuilder("lsof", "-t", "-i:" + PORT);
+                ProcessBuilder pb = new ProcessBuilder("lsof", "-t", "-i:" + port);
                 Process lsof = pb.start();
                 BufferedReader reader = new BufferedReader(new InputStreamReader(lsof.getInputStream()));
                 String line;
@@ -544,6 +713,7 @@ public class ServerRestarter {
         
         pb.directory(new File("."));
         pb.redirectErrorStream(true);
+        pb.environment().put("PORT", String.valueOf(port));
 
         // Add node to PATH
         if (nodePath != null && !nodePath.equals("node")) {

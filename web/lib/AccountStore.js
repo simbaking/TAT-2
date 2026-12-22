@@ -87,6 +87,8 @@ class AccountStore {
         const tournamentsPlayed = Number(raw.tournamentsPlayed ?? raw.totalTournaments) || 0;
         const tournamentWins = Number(raw.tournamentWins) || 0;
         const totalPosition = Number(raw.totalPosition) || 0;
+        const totalTournamentTimeMs = Math.max(0, Number(raw.totalTournamentTimeMs) || 0);
+        const weightedPositionSum = Math.max(0, Number(raw.weightedPositionSum) || 0);
 
         return {
             _id: lower,
@@ -101,6 +103,8 @@ class AccountStore {
             tournamentsPlayed,
             tournamentWins,
             totalPosition,
+            totalTournamentTimeMs,
+            weightedPositionSum,
             createdAt: raw.createdAt || raw.lastLogin || now,
             lastLogin: raw.lastLogin || now,
             updatedAt: raw.updatedAt || now
@@ -111,6 +115,8 @@ class AccountStore {
         if (!doc) return null;
         const tournamentsPlayed = Number(doc.tournamentsPlayed ?? doc.totalTournaments) || 0;
         const totalPosition = Number(doc.totalPosition) || 0;
+        const totalTournamentTimeMs = Math.max(0, Number(doc.totalTournamentTimeMs) || 0);
+        const weightedPositionSum = Math.max(0, Number(doc.weightedPositionSum) || 0);
         const gamesWon = Number(doc.gamesWon) || 0;
         const gamesLost = Number(doc.gamesLost) || 0;
         const gamesDrawn = Number(doc.gamesDrawn) || 0;
@@ -126,11 +132,13 @@ class AccountStore {
             peakElo,
             tournamentWins: Number(doc.tournamentWins) || 0,
             tournamentsPlayed,
+            totalTournamentTimeMs,
             gamesPlayed,
             gamesWon,
             gamesLost,
             gamesDrawn,
-            avgEndingPosition: tournamentsPlayed > 0 ? (totalPosition / tournamentsPlayed) : null
+            avgEndingPosition: tournamentsPlayed > 0 ? (totalPosition / tournamentsPlayed) : null,
+            avgWeightedPosition: totalTournamentTimeMs > 0 ? (weightedPositionSum / totalTournamentTimeMs) : null
         };
     }
 
@@ -167,6 +175,8 @@ class AccountStore {
                     tournamentsPlayed: doc.tournamentsPlayed,
                     tournamentWins: doc.tournamentWins,
                     totalPosition: doc.totalPosition,
+                    totalTournamentTimeMs: doc.totalTournamentTimeMs || 0,
+                    weightedPositionSum: doc.weightedPositionSum || 0,
                     createdAt: doc.createdAt,
                     lastLogin: doc.lastLogin,
                     updatedAt: doc.updatedAt
@@ -354,7 +364,7 @@ class AccountStore {
         const lower = cleanUsername.toLowerCase();
         const existing = await this.getUserByUsername(cleanUsername);
         if (existing) {
-            return { success: false, error: 'Username already taken' };
+            return { success: false, error: `The username "${existing.username}" is already registered. Please log in or choose a different username.`, alreadyRegistered: true };
         }
 
         const now = Date.now();
@@ -371,6 +381,8 @@ class AccountStore {
             tournamentsPlayed: 0,
             tournamentWins: 0,
             totalPosition: 0,
+            totalTournamentTimeMs: 0,
+            weightedPositionSum: 0,
             createdAt: now,
             lastLogin: now,
             updatedAt: now
@@ -381,7 +393,7 @@ class AccountStore {
                 await this.accountsCol.insertOne(accountDoc);
             } catch (err) {
                 if (err && err.code === 11000) {
-                    return { success: false, error: 'Username already taken' };
+                    return { success: false, error: `The username "${cleanUsername}" is already registered. Please log in or choose a different username.`, alreadyRegistered: true };
                 }
                 console.error('[AccountStore] signup DB error:', err);
                 return { success: false, error: 'Failed to create account' };
@@ -585,7 +597,7 @@ class AccountStore {
     /**
      * Atomically record a tournament ending position & 1st-place win for a registered account.
      */
-    async recordTournamentFinish(username, { position } = {}) {
+    async recordTournamentFinish(username, { position, durationMs = 0 } = {}) {
         if (!username || typeof username !== 'string') return null;
         const pos = Number(position);
         if (!Number.isFinite(pos) || pos < 1) return null;
@@ -593,6 +605,9 @@ class AccountStore {
         if (!lower) return null;
 
         const winInc = pos === 1 ? 1 : 0;
+        const rawDur = Number(durationMs);
+        const dur = (Number.isFinite(rawDur) && rawDur > 0) ? Math.round(rawDur) : 0;
+        const weightedPosInc = dur > 0 ? (pos * dur) : 0;
         const now = Date.now();
 
         if (this.accountsCol) {
@@ -603,7 +618,9 @@ class AccountStore {
                         $inc: {
                             tournamentsPlayed: 1,
                             tournamentWins: winInc,
-                            totalPosition: pos
+                            totalPosition: pos,
+                            totalTournamentTimeMs: dur,
+                            weightedPositionSum: weightedPosInc
                         },
                         $set: { updatedAt: now }
                     },
@@ -625,6 +642,8 @@ class AccountStore {
         existing.tournamentsPlayed = (existing.tournamentsPlayed || 0) + 1;
         existing.tournamentWins = (existing.tournamentWins || 0) + winInc;
         existing.totalPosition = (existing.totalPosition || 0) + pos;
+        existing.totalTournamentTimeMs = (existing.totalTournamentTimeMs || 0) + dur;
+        existing.weightedPositionSum = (existing.weightedPositionSum || 0) + weightedPosInc;
         existing.updatedAt = now;
         this.localAccounts.set(lower, existing);
         this._invalidateCache();

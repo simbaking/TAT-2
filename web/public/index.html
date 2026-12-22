@@ -4,8 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Chess Tournament System</title>
-    <link rel="stylesheet" href="style.css">
+    <title>Chess TAT 2</title>
+    <link rel="stylesheet" href="style.css?v=14">
 </head>
 
 <body>
@@ -24,6 +24,9 @@
             </div>
             
             <button class="btn btn-info" onclick="openLeaderboard()">All-Time Leaderboard 🏆</button>
+            <button type="button" id="howto-btn" class="btn btn-info" onclick="openHowToModal()">How to Play 📖</button>
+            <button type="button" id="general-info-nav-btn" class="btn btn-info" onclick="scrollToGeneralInfo()">General Info ℹ️</button>
+            <button type="button" id="tutorial-launch-btn" class="btn btn-tutorial" onclick="startGuidedTutorial()">Guided Tutorial 🎯</button>
 
             <div class="account-dropdown" style="position: relative;">
                 <button class="btn" id="account-btn" onclick="toggleAccountMenu(event)">Account 👤</button>
@@ -36,14 +39,17 @@
                             <button type="button" class="btn btn-success" style="flex: 1; padding: 0.6rem;" onclick="handleLogin()">Log In</button>
                             <button type="button" class="btn btn-primary" style="flex: 1; padding: 0.6rem;" onclick="handleSignup()">Sign Up</button>
                         </div>
+                        <div id="auth-feedback" class="inline-feedback" role="alert" aria-live="polite"></div>
                     </div>
                     <div id="logged-in-container" style="display: none; text-align: center;">
                         <p style="margin-bottom: 6px;">Logged in as: <strong id="logged-in-username"></strong></p>
                         <div class="account-stats-grid">
                             <div><span>Elo</span><strong id="logged-in-elo">400</strong></div>
-                            <div><span>🏆 Wins</span><strong id="logged-in-twins">0 / 0</strong></div>
                             <div><span>W-L-D</span><strong id="logged-in-wld">0-0-0</strong></div>
+                            <div><span>🏆 Wins</span><strong id="logged-in-twins">0 / 0</strong></div>
+                            <div><span>Tourney Time</span><strong id="logged-in-ttime">-</strong></div>
                             <div><span>Avg Pos</span><strong id="logged-in-avgpos">-</strong></div>
+                            <div><span>Avg Wtd Pos</span><strong id="logged-in-wpos">-</strong></div>
                         </div>
                         <button type="button" class="btn btn-danger" style="width: 100%; margin-top: 10px;" onclick="handleLogout()">Log Out</button>
                     </div>
@@ -62,18 +68,106 @@
 
         <!-- Leaderboard Modal -->
         <div id="leaderboard-modal" class="modal" style="display: none;" onclick="if(event.target===this) closeLeaderboard()">
-            <div class="modal-content" style="max-width: 700px;">
-                <h2>👑 All-Time Leaderboard (TAT &amp; TAT 2)</h2>
-                <div id="leaderboard-list" style="max-height: 420px; overflow-y: auto; margin-top: 12px;">
+            <div class="modal-content" style="max-width: 860px;">
+                <div class="alltime-header">
+                    <h2>👑 All-Time Leaderboard <span class="shared-badge">TAT + TAT 2</span></h2>
+                    <select id="alltime-modal-sort" class="alltime-sort-select" aria-label="Sort All-Time Leaderboard Modal">
+                        <option value="elo" selected>Sort: Elo</option>
+                        <option value="tournamentWins">Sort: Tourney Wins</option>
+                        <option value="tournamentTime">Sort: Tourney Time</option>
+                        <option value="gamesWon">Sort: Game Wins</option>
+                        <option value="avgPos">Sort: Avg Finish</option>
+                        <option value="avgWeightedPos">Sort: Avg Wtd Pos</option>
+                    </select>
+                </div>
+                <div id="leaderboard-list" class="alltime-table-wrap" style="max-height: 420px; overflow-y: auto; margin-top: 12px;">
                     <!-- Leaderboard populated here -->
                 </div>
                 <button class="btn" style="margin-top: 15px; width: 100%;" onclick="closeLeaderboard()">Close</button>
             </div>
         </div>
 
+        <!-- Getting Started Restore Pill (shown when guide is hidden) -->
+        <div id="gs-restore-wrap" class="gs-restore-wrap" style="display: none;">
+            <button type="button" class="gs-restore-btn" onclick="restoreGettingStarted()">🚀 Show Getting Started Guide</button>
+        </div>
+
+        <!-- Collapsible Getting Started Quick-Start Card -->
+        <section id="getting-started-card" class="card getting-started-card" aria-label="Getting Started Guide">
+            <div class="gs-header">
+                <div class="gs-title-block">
+                    <h2>🚀 Getting Started — Run a TAT 2 Tournament in 4 Steps</h2>
+                    <p class="gs-subtitle">Play in <strong>Survival</strong> (last player standing) or <strong>Legacy</strong> (shared countdown) mode across classic variants, 4-player cross, hex, 6×6, 4×4, Secret Chess &amp; Fog of War!</p>
+                </div>
+                <div class="gs-actions">
+                    <button type="button" class="btn btn-tutorial" onclick="startGuidedTutorial()">🎯 Walk Me Through It</button>
+                    <button type="button" class="btn btn-info" onclick="openHowToModal()">📖 Rules &amp; Scoring</button>
+                    <button type="button" class="btn gs-hide-btn" onclick="dismissGettingStarted()" aria-label="Hide Getting Started Guide">Hide ✕</button>
+                </div>
+            </div>
+            <div class="gs-steps-grid">
+                <button type="button" id="gs-step-1" class="gs-step current" onclick="focusDashboardSection('register-card', '#player-name')">
+                    <div class="gs-step-top">
+                        <span class="gs-step-num">1</span>
+                        <span id="gs-status-1" class="gs-status-pill">To Do</span>
+                    </div>
+                    <strong class="gs-step-title">Register Yourself</strong>
+                    <p class="gs-step-desc">Enter your name in Register Player and click Register (or log in via Account 👤 first to track permanent Elo).</p>
+                </button>
+                <button type="button" id="gs-step-2" class="gs-step" onclick="focusDashboardSection('register-card', '#default-register-btn')">
+                    <div class="gs-step-top">
+                        <span class="gs-step-num">2</span>
+                        <span id="gs-status-2" class="gs-status-pill">0 / 2 Players</span>
+                    </div>
+                    <strong class="gs-step-title">Add Opponents (2+ Players)</strong>
+                    <p class="gs-step-desc">Click Default Register for 6 starter AI bots, add custom bots (Levels -1 to 25), or invite friends.</p>
+                </button>
+                <button type="button" id="gs-step-3" class="gs-step" onclick="focusDashboardSection('start-card', '#duration-minutes')">
+                    <div class="gs-step-top">
+                        <span class="gs-step-num">3</span>
+                        <span id="gs-status-3" class="gs-status-pill">Not Started</span>
+                    </div>
+                    <strong class="gs-step-title">Start Tournament</strong>
+                    <p class="gs-step-desc">Pick Survival or Legacy mode, set duration &amp; allowed geometries/variants, and click Start Tournament.</p>
+                </button>
+                <button type="button" id="gs-step-4" class="gs-step" onclick="focusDashboardSection('open-offers-card')">
+                    <div class="gs-step-top">
+                        <span class="gs-step-num">4</span>
+                        <span id="gs-status-4" class="gs-status-pill">Waiting</span>
+                    </div>
+                    <strong class="gs-step-title">Play Games &amp; Score</strong>
+                    <p class="gs-step-desc">Accept any challenge in Open Offers (10s human priority!) or post your own match in Create Game Offer.</p>
+                </button>
+            </div>
+        </section>
+
+        <!-- Finished Tournament Banner -->
+        <div id="finished-tournament-banner" class="card finished-tournament-banner" style="display: none;" role="region" aria-label="Finished Tournament Actions">
+            <div class="finished-tournament-info">
+                <strong>⏱️ Tournament finished</strong>
+                <p id="finished-tournament-summary" class="finished-tournament-summary"></p>
+            </div>
+            <div class="finished-tournament-actions">
+                <button type="button" id="rematch-btn" class="btn btn-success">🔄 Rematch (Same Players)</button>
+                <button type="button" id="continue-15m-btn" class="btn btn-primary">⏱️ Continue (+15m)</button>
+            </div>
+        </div>
+
+        <!-- Restore Saved Tournament Setup Banner -->
+        <div id="restore-setup-banner" class="card restore-setup-banner" style="display: none;" role="region" aria-label="Restore Saved Tournament Setup">
+            <div class="restore-setup-info">
+                <strong>💾 Previous tournament setup saved</strong>
+                <p id="restore-setup-summary" class="restore-setup-summary"></p>
+            </div>
+            <div class="restore-setup-actions">
+                <button type="button" id="restore-setup-btn" class="btn btn-success">Restore Previous Setup</button>
+                <button type="button" id="dismiss-restore-setup-btn" class="btn restore-dismiss-btn">Dismiss</button>
+            </div>
+        </div>
+
         <div class="grid">
             <!-- Player Registration Section -->
-            <section class="card">
+            <section id="register-card" class="card">
                 <h2>Register Player</h2>
                 <form id="register-form">
                     <input type="text" id="player-name" placeholder="Player Name" required>
@@ -89,10 +183,11 @@
                     <button type="submit" class="btn">Register</button>
                     <button type="button" id="default-register-btn" class="btn">Default Register</button>
                 </form>
+                <div id="register-feedback" class="inline-feedback" role="alert" aria-live="polite"></div>
                 <div id="players-list"></div>
             </section>
 
-            <section class="card">
+            <section id="start-card" class="card">
                 <h2>Start Tournament</h2>
                 <form id="start-form">
                     <div class="offer-form">
@@ -107,7 +202,7 @@
                                 <span style="font-size: 0.85em; color: var(--text-color); opacity: 0.8;">h</span>
                             </div>
                             <div style="display: flex; align-items: center; gap: 3px;">
-                                <input type="number" id="duration-minutes" placeholder="Minutes" min="0" max="59" value="5"
+                                <input type="number" id="duration-minutes" placeholder="30" min="0" max="59" value="30"
                                     required style="width: 70px;">
                                 <span style="font-size: 0.85em; color: var(--text-color); opacity: 0.8;">m</span>
                             </div>
@@ -123,39 +218,50 @@
                                 <div>
                                     <label style="font-weight: bold; display: block; margin-bottom: 5px;">Board Geometry:</label>
                                     <div style="display: flex; flex-direction: column; gap: 5px;">
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>4-Player (Cross)</span> <input type="checkbox" name="start-geometry" value="4player" checked></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>3-Player Hex</span> <input type="checkbox" name="start-geometry" value="3player_hex" checked></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>2-Player Hex</span> <input type="checkbox" name="start-geometry" value="2player_hex" checked></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>6x6 Board</span> <input type="checkbox" name="start-geometry" value="6x6" checked></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>6x6 (Same Bishops)</span> <input type="checkbox" name="start-geometry" value="6x6_same_bishop" checked></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>4x4 Board</span> <input type="checkbox" name="start-geometry" value="4x4" checked></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>4x4 (Pawn Center)</span> <input type="checkbox" name="start-geometry" value="4x4_pawn_center" checked></label>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>4-Player (Cross)</span> <input type="checkbox" name="start-geometry" value="4player" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4player')" title="Read 4-Player rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>3-Player Hex</span> <input type="checkbox" name="start-geometry" value="3player_hex" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('3player_hex')" title="Read 3-Player Hex rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>2-Player Hex</span> <input type="checkbox" name="start-geometry" value="2player_hex" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('2player_hex')" title="Read 2-Player Hex rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>6x6 Board</span> <input type="checkbox" name="start-geometry" value="6x6" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('6x6')" title="Read 6x6 Board rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>6x6 (Same Bishops)</span> <input type="checkbox" name="start-geometry" value="6x6_same_bishop" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('6x6')" title="Read 6x6 Board rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>4x4 Board</span> <input type="checkbox" name="start-geometry" value="4x4" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4x4')" title="Read 4x4 Board rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>4x4 (Pawn Center)</span> <input type="checkbox" name="start-geometry" value="4x4_pawn_center" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4x4')" title="Read 4x4 Board rules">ℹ️</button></div>
                                     </div>
                                 </div>
 
                                 <div>
                                     <label style="font-weight: bold; display: block; margin-bottom: 5px;">Normal Variants:</label>
                                     <div style="display: flex; flex-direction: column; gap: 5px;">
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Freestyle</span> <input type="checkbox" name="start-variants" value="freestyle" checked></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Kung Fu</span> <input type="checkbox" name="start-variants" value="kungfu" checked></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Crazyhouse</span> <input type="checkbox" name="start-variants" value="crazyhouse" checked></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>King of the Hill</span> <input type="checkbox" name="start-variants" value="kingofthehill" checked></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Atomic</span> <input type="checkbox" name="start-variants" value="atomic" checked></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Secret Chess</span> <input type="checkbox" name="start-variants" value="secret" checked></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Fog of War</span> <input type="checkbox" name="start-variants" value="fogofwar" checked></label>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Freestyle</span> <input type="checkbox" name="start-variants" value="freestyle" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('freestyle')" title="Read Freestyle rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Kung Fu</span> <input type="checkbox" name="start-variants" value="kungfu" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('kungfu')" title="Read Kung Fu rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Crazyhouse</span> <input type="checkbox" name="start-variants" value="crazyhouse" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('crazyhouse')" title="Read Crazyhouse rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>King of the Hill</span> <input type="checkbox" name="start-variants" value="kingofthehill" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('kingofthehill')" title="Read King of the Hill rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Atomic</span> <input type="checkbox" name="start-variants" value="atomic" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('atomic')" title="Read Atomic rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Secret Chess</span> <input type="checkbox" name="start-variants" value="secret" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('secret')" title="Read Secret Chess rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Fog of War</span> <input type="checkbox" name="start-variants" value="fogofwar" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('fogofwar')" title="Read Fog of War rules">ℹ️</button></div>
                                     </div>
                                 </div>
+                            </div>
+                            <div class="variant-selection-footer">
+                                <button type="button" class="variant-guide-link" onclick="scrollToGeneralInfo()">ℹ️ View all variant descriptions ↓</button>
                             </div>
                         </div>
                     </div>
                     
                     <button type="submit" class="btn btn-success" style="margin-top: 15px; width: 100%;">Start Tournament</button>
                 </form>
+                <div id="extend-time-controls" class="extend-time-controls" style="display: none;">
+                    <span class="extend-time-label">Add Time (keeps players &amp; scores):</span>
+                    <div class="extend-time-buttons">
+                        <button type="button" class="btn extend-time-btn" data-extend-minutes="5">+5m</button>
+                        <button type="button" class="btn extend-time-btn" data-extend-minutes="15">+15m</button>
+                        <button type="button" class="btn extend-time-btn" data-extend-minutes="30">+30m</button>
+                    </div>
+                </div>
             </section>
 
             <!-- Live Standings & Permanent All-Time Leaderboard Row -->
             <div class="standings-row">
-                <section class="card live-standings-card">
+                <section id="standings-card" class="card live-standings-card">
                     <h2>⏱️ Live Tournament Standings</h2>
                     <div id="leaderboard"></div>
                 </section>
@@ -166,8 +272,10 @@
                         <select id="alltime-sort" class="alltime-sort-select" aria-label="Sort All-Time Leaderboard">
                             <option value="elo" selected>Sort: Elo</option>
                             <option value="tournamentWins">Sort: Tourney Wins</option>
+                            <option value="tournamentTime">Sort: Tourney Time</option>
                             <option value="gamesWon">Sort: Game Wins</option>
                             <option value="avgPos">Sort: Avg Finish</option>
+                            <option value="avgWeightedPos">Sort: Avg Wtd Pos</option>
                         </select>
                     </div>
                     <div id="alltime-leaderboard" class="alltime-table-wrap">
@@ -188,7 +296,7 @@
             <!-- Start Direct Game Section Removed -->
 
             <!-- Create Game Offer Section -->
-            <section class="card">
+            <section id="create-offer-card" class="card">
                 <h2>Create Game Offer</h2>
                 <form id="create-offer-form">
                     <div class="offer-form">
@@ -260,6 +368,7 @@
                                 value="10" style="display:none; width: 120px;">
                         </div>
                     </div>
+                    <div id="offer-variant-desc" class="offer-variant-desc" aria-live="polite"></div>
                     <div style="margin-top: 10px;">
                         <label for="offer-targets" style="display: block; margin-bottom: 5px;">Target Players (Hold
                             Cmd/Ctrl to select multiple):</label>
@@ -272,17 +381,114 @@
             </section>
 
             <!-- Open Offers Section -->
-            <section class="card">
+            <section id="open-offers-card" class="card">
                 <h2>📢 Open Offers</h2>
                 <div id="open-offers"></div>
             </section>
 
             <!-- Games in Progress Section -->
-            <section class="card">
+            <section id="active-games-card" class="card">
                 <h2>♟️ Games in Progress</h2>
                 <div id="active-games"></div>
             </section>
         </div>
+
+        <!-- General Info & Chess Variants Section -->
+        <section id="general-info-card" class="card general-info-card" aria-label="General Info and Chess Variants Guide">
+            <div class="general-info-header">
+                <div class="general-info-title-block">
+                    <h2>ℹ️ General Info, Modes &amp; Variants</h2>
+                    <p class="general-info-subtitle">Everything you need to know about Survival &amp; Legacy modes, scoring multipliers, board geometries, and variant rules in Chess TAT 2.</p>
+                </div>
+                <button type="button" id="general-info-toggle-btn" class="btn general-info-toggle-btn" onclick="toggleGeneralInfo()" aria-expanded="true" aria-controls="general-info-body">Collapse ▲</button>
+            </div>
+            <div id="general-info-body" class="general-info-body">
+                <h3 class="general-info-subhead">📋 General Tournament Info</h3>
+                <div class="general-info-overview-grid">
+                    <div class="general-info-tile">
+                        <strong>⏱️ Survival &amp; Legacy Modes</strong>
+                        <p><strong>Legacy:</strong> play as many games as possible before the shared clock hits <code>00:00</code> (unfinished games go to the highest remaining clock). <strong>Survival:</strong> every player starts with a personal countdown — win games to earn bonus time and eliminate rivals until one player remains.</p>
+                    </div>
+                    <div class="general-info-tile">
+                        <strong>🏆 Scoring &amp; Variant Multipliers</strong>
+                        <p>2P Legacy wins earn <code>3×</code> duration (3P <code>4.5×</code>, 4P <code>6×</code>) and Survival wins earn <code>1.5×</code>–<code>3×</code>, scaled by underdog ELO rank (up to <code>1.40×</code>), top-opponent bonus (up to <code>1.24×</code>), game length (up to <code>1.50×</code>), and non-standard variant bonus (up to <code>1.20×</code>).</p>
+                    </div>
+                    <div class="general-info-tile">
+                        <strong>🤝 Human Priority, Spectating &amp; Accounts</strong>
+                        <p>Humans get a <strong>10-second priority window</strong> on Open Offers before AI bots accept. Click <strong>👁️ Watch</strong> on any game in progress to spectate read-only, and log in via <strong>Account 👤</strong> to share permanent Elo, Tourney Time, and Wtd Pos across TAT &amp; TAT 2.</p>
+                    </div>
+                </div>
+
+                <h3 class="general-info-subhead">♟️ Chess Variants &amp; Board Geometries Guide</h3>
+                <div class="variant-guide-grid">
+                    <article id="variant-info-standard" class="variant-guide-card" data-variant="standard">
+                        <div class="variant-guide-card-header"><h4>♔ Standard Chess</h4><div class="variant-guide-pills"><span class="variant-bonus-pill baseline">Baseline</span></div></div>
+                        <p class="variant-guide-summary">Classic 8×8 turn-based chess with standard setup and clocks.</p>
+                        <p class="variant-guide-rules">Standard castling, en passant, and pawn promotion. Win by checkmate, resignation, opponent timeout, or higher clock at tournament end.</p>
+                    </article>
+                    <article id="variant-info-freestyle" class="variant-guide-card" data-variant="freestyle">
+                        <div class="variant-guide-card-header"><h4>♟️ Freestyle (Chess 960)</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#3b82f6;">♟️ 960</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
+                        <p class="variant-guide-summary">Randomized mirrored back-rank starting position (ID <code>0–959</code> or random).</p>
+                        <p class="variant-guide-rules">Bishops sit on opposite colors and the King starts between the Rooks. Castle by moving your King onto your Rook or to <code>c</code>/<code>g</code>.</p>
+                    </article>
+                    <article id="variant-info-kungfu" class="variant-guide-card" data-variant="kungfu">
+                        <div class="variant-guide-card-header"><h4>⚡ Kung Fu Chess</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#ff4500;">⚡ Kung Fu</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
+                        <p class="variant-guide-summary">Real-time chess with no turns and no game clocks — move anytime!</p>
+                        <p class="variant-guide-rules">Moved pieces enter a cooldown (default <code>10s</code>, customizable <code>1–60s</code>). Win by capturing the opponent's King directly.</p>
+                    </article>
+                    <article id="variant-info-crazyhouse" class="variant-guide-card" data-variant="crazyhouse">
+                        <div class="variant-guide-card-header"><h4>🏠 Crazyhouse (Drops)</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#9333ea;">🏠 Crazy</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
+                        <p class="variant-guide-summary">Captured pieces enter your <strong>Drop Reserve</strong> to drop onto empty squares.</p>
+                        <p class="variant-guide-rules">On your turn, drop a reserve piece onto any empty square (no pawns on 1st/8th rank; promoted pieces revert to pawns). Drops can block or give checkmate.</p>
+                    </article>
+                    <article id="variant-info-kingofthehill" class="variant-guide-card" data-variant="kingofthehill">
+                        <div class="variant-guide-card-header"><h4>⛰️ King of the Hill (KOTH)</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#22c55e;">⛰️ KOTH</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
+                        <p class="variant-guide-summary">Race your King to the 4 center hill squares (<code>d4</code>, <code>d5</code>, <code>e4</code>, <code>e5</code>).</p>
+                        <p class="variant-guide-rules">Win by checkmate or by being the first to legally move your King onto any of the 4 green center squares.</p>
+                    </article>
+                    <article id="variant-info-atomic" class="variant-guide-card" data-variant="atomic">
+                        <div class="variant-guide-card-header"><h4>💥 Atomic Chess</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#dc2626;">💥 Atomic</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
+                        <p class="variant-guide-summary">Captures trigger a <code>3×3</code> blast destroying adjacent non-pawns (pawns survive).</p>
+                        <p class="variant-guide-rules">Win by checkmate or exploding the enemy King. Kings cannot capture or self-explode, and adjacent Kings cannot check each other.</p>
+                    </article>
+                    <article id="variant-info-secret" class="variant-guide-card" data-variant="secret">
+                        <div class="variant-guide-card-header"><h4>🕵️ Secret Chess</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#8b5cf6;">🕵️ Secret</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
+                        <p class="variant-guide-summary">Hidden setup phase where pawns conceal Secret Queens, Kings, or Queen Elizabeths.</p>
+                        <p class="variant-guide-rules">During setup, assign secret roles to your pawns (or click Auto-Assign) before locking in. Hidden roles stay masked from opponents and spectators until revealed.</p>
+                    </article>
+                    <article id="variant-info-fogofwar" class="variant-guide-card" data-variant="fogofwar">
+                        <div class="variant-guide-card-header"><h4>🌫️ Fog of War</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#64748b;">🌫️ Fog</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
+                        <p class="variant-guide-summary">Limited vision chess — only squares your pieces occupy or attack are visible.</p>
+                        <p class="variant-guide-rules">Enemy pieces hidden inside fog remain concealed on your board until revealed by vision or attack. Spectators see only public board state.</p>
+                    </article>
+                    <article id="variant-info-4player" class="variant-guide-card" data-variant="4player">
+                        <div class="variant-guide-card-header"><h4>👥 4-Player (Cross)</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#eab308;">👥 4-Player</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
+                        <p class="variant-guide-summary">Free-for-all chess on a 14×14 cross-shaped board for 4 players.</p>
+                        <p class="variant-guide-rules">Red, Blue, Yellow, and Green take turns clockwise. Offers wait in a lobby until <code>4/4</code> players accept; resigned or timed-out players are eliminated until one survivor wins.</p>
+                    </article>
+                    <article id="variant-info-3player_hex" class="variant-guide-card" data-variant="3player_hex">
+                        <div class="variant-guide-card-header"><h4>⬡ 3-Player Hex</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#f59e0b;">⬡ 3-Hex</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
+                        <p class="variant-guide-summary">Three-way hexagonal chess rendered on a custom hex canvas.</p>
+                        <p class="variant-guide-rules">Offers gather <code>3/3</code> players before starting. Pieces move along hexagonal files and diagonals, and elimination leaves remaining players competing for victory.</p>
+                    </article>
+                    <article id="variant-info-2player_hex" class="variant-guide-card" data-variant="2player_hex">
+                        <div class="variant-guide-card-header"><h4>⬡ 2-Player Hex</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#d97706;">⬡ 2-Hex</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
+                        <p class="variant-guide-summary">Head-to-head hexagonal chess on a 91-cell hex board.</p>
+                        <p class="variant-guide-rules">Play with three bishop colors and hexagonal diagonal/rank geometry rendered cleanly in the hex canvas view.</p>
+                    </article>
+                    <article id="variant-info-6x6" class="variant-guide-card" data-variant="6x6">
+                        <div class="variant-guide-card-header"><h4>⬛ 6×6 Board</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#14b8a6;">⬛ 6×6</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
+                        <p class="variant-guide-summary">Compact tactical chess on a 6×6 grid with optional same-color bishops.</p>
+                        <p class="variant-guide-rules">Faster opening contact and sharp endgames. Check <strong>Same color bishops</strong> when creating an offer to enable the alternate bishop layout.</p>
+                    </article>
+                    <article id="variant-info-4x4" class="variant-guide-card" data-variant="4x4">
+                        <div class="variant-guide-card-header"><h4>⬛ 4×4 Board</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#0ea5e9;">⬛ 4×4</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
+                        <p class="variant-guide-summary">Ultra-fast miniature chess on a 4×4 board with optional pawn center.</p>
+                        <p class="variant-guide-rules">Every move is immediately tactical. Toggle <strong>Fill center with pawns</strong> when posting an offer for a crowded pawn-center battle.</p>
+                    </article>
+                </div>
+            </div>
+        </section>
 
         <div id="message" class="message"></div>
     </div>
@@ -294,14 +500,78 @@
             <div id="celebration-results" class="celebration-results">
                 <!-- Dynamically populated by JS -->
             </div>
-            <button id="celebration-close" class="celebration-close">Continue</button>
+            <div class="celebration-actions">
+                <button type="button" id="celebration-rematch-btn" class="btn btn-success">🔄 Rematch (Same Players)</button>
+                <button type="button" id="celebration-extend-btn" class="btn btn-primary">⏱️ Continue (+15m)</button>
+                <button id="celebration-close" class="celebration-close">Close</button>
+            </div>
         </div>
     </div>
     <div id="confetti-container" class="confetti-container"></div>
 
-    <script src="hexRenderer.js"></script>
-    <script src="canvasRenderer.js"></script>
-    <script src="app.js"></script>
+    <!-- How to Play & Rules Modal -->
+    <div id="howto-modal" class="modal howto-modal" style="display: none;" onclick="if(event.target===this) closeHowToModal()">
+        <div class="modal-content howto-modal-content" role="dialog" aria-modal="true" aria-labelledby="howto-modal-title">
+            <div class="howto-header">
+                <h2 id="howto-modal-title">📖 How to Play Chess TAT 2</h2>
+                <button type="button" class="tutorial-close-btn" onclick="closeHowToModal()" aria-label="Close How to Play">✕</button>
+            </div>
+            <div class="howto-body">
+                <div class="howto-section">
+                    <h3>⏱️ Survival vs. Legacy Tournament Modes</h3>
+                    <p><strong>Legacy (Global Timer):</strong> Play as many games as you can during one shared countdown. At <code>00:00</code>, unfinished clocked games go to the player with more time left. <strong>Survival (Last Man Standing):</strong> Each player has a personal clock — win games to gain survival time until only one player remains!</p>
+                </div>
+                <div class="howto-section">
+                    <h3>🚀 4 Steps to Create &amp; Start a Tournament</h3>
+                    <ol class="howto-list">
+                        <li><strong>Register Yourself:</strong> Type a guest name or log in via <strong>Account 👤</strong> to save permanent Elo, Tourney Time, and Wtd Pos (shared across TAT &amp; TAT 2).</li>
+                        <li><strong>Add Opponents (2+ Players):</strong> Click <strong>Default Register</strong> for 6 starter AI bots (<code>cpu -1</code> to <code>cpu 2</code>), add custom bots from Level <code>-1</code> (200 Elo) to Level <code>25</code> (3680 Elo), or invite friends.</li>
+                        <li><strong>Start Tournament:</strong> Pick <strong>Survival</strong> or <strong>Legacy</strong>, set hours &amp; minutes, choose allowed geometries &amp; variants, and click <strong>Start Tournament</strong>. Update settings mid-tournament with <strong>Update Tournament</strong> or add time with <code>+5m</code> / <code>+15m</code> / <code>+30m</code>.</li>
+                        <li><strong>Play or Spectate:</strong> Accept a challenge in <strong>Open Offers</strong> (10s human priority!) or post one in <strong>Create Game Offer</strong> (supports multi-player lobbies for 3P/4P games). Click <strong>👁️ Watch</strong> on any active game to spectate read-only.</li>
+                    </ol>
+                </div>
+                <div class="howto-section">
+                    <h3>♟️ Board Geometries &amp; Variants</h3>
+                    <div class="howto-variants">
+                        <span class="howto-variant-item"><strong>Geometries:</strong> Standard 8×8, 4-Player Cross (14×14), 3-Player Hex, 2-Player Hex, 6×6 (optional same bishops), 4×4 (optional pawn center).</span>
+                        <span class="howto-variant-item"><strong>Variants:</strong> Freestyle (Chess 960), Kung Fu (real-time cooldowns, no clocks), Crazyhouse (drops), King of the Hill (d4/d5/e4/e5), Atomic (3×3 blast), Secret Chess (hidden roles), Fog of War (limited vision).</span>
+                    </div>
+                </div>
+                <div class="howto-section">
+                    <h3>🛠️ Managing Tournaments</h3>
+                    <p>Use <strong>Clear Scores</strong> to reset scores while keeping players registered, or <strong>Reset Tournament</strong> to wipe everything (your last roster is saved so you can bring everyone back with <strong>Restore Previous Setup</strong>!).</p>
+                </div>
+            </div>
+            <div class="howto-footer">
+                <button type="button" class="btn btn-info" onclick="closeHowToModal(); scrollToGeneralInfo();">ℹ️ Full General Info</button>
+                <button type="button" class="btn btn-tutorial" onclick="closeHowToModal(); startGuidedTutorial();">🎯 Start Interactive Guided Tutorial</button>
+                <button type="button" class="btn btn-primary" onclick="closeHowToModal()">Got It!</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Guided Tutorial Spotlight Backdrop & Coach -->
+    <div id="tutorial-backdrop" class="tutorial-backdrop" style="display: none;" aria-hidden="true"></div>
+    <div id="tutorial-coach" class="tutorial-coach" role="dialog" aria-modal="false" aria-labelledby="tutorial-step-title" style="display: none;">
+        <div class="tutorial-coach-top">
+            <span id="tutorial-step-badge" class="tutorial-step-badge">Step 1 of 5</span>
+            <div id="tutorial-step-dots" class="tutorial-step-dots" role="tablist" aria-label="Tutorial steps"></div>
+            <button type="button" id="tutorial-close-btn" class="tutorial-close-btn" onclick="endGuidedTutorial(false)" aria-label="Exit tutorial">✕</button>
+        </div>
+        <h3 id="tutorial-step-title" class="tutorial-step-title"></h3>
+        <div id="tutorial-step-body" class="tutorial-step-body"></div>
+        <div id="tutorial-live-status" class="tutorial-live-status" aria-live="polite"></div>
+        <div id="tutorial-helper-row" class="tutorial-helper-row"></div>
+        <div class="tutorial-coach-actions">
+            <button type="button" id="tutorial-prev-btn" class="tutorial-btn tutorial-btn-secondary" onclick="prevTutorialStep()">← Back</button>
+            <button type="button" id="tutorial-skip-btn" class="tutorial-btn tutorial-btn-ghost" onclick="endGuidedTutorial(false)">Exit Tour</button>
+            <button type="button" id="tutorial-next-btn" class="tutorial-btn tutorial-btn-primary" onclick="nextTutorialStep()">Next Step →</button>
+        </div>
+    </div>
+
+    <script src="hexRenderer.js?v=14"></script>
+    <script src="canvasRenderer.js?v=14"></script>
+    <script src="app.js?v=14"></script>
     <script>
         function toggleReportMenu(e) {
             if (e) e.stopPropagation();
