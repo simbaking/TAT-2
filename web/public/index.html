@@ -5,13 +5,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Chess TAT 2</title>
-    <link rel="stylesheet" href="style.css?v=14">
+    <link rel="stylesheet" href="style.css?v=15">
 </head>
 
 <body>
     <div class="container">
         <!-- Top Bar for Actions -->
-        <div class="top-bar card" style="display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 2rem; padding: 1rem 1.5rem;">
+        <div id="top-bar-card" class="top-bar card" style="display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 2rem; padding: 1rem 1.5rem;">
             <button id="theme-toggle-btn" class="btn" style="background: var(--text); color: var(--bg); font-size: 1rem;">🌓 Theme</button>
             <button id="reset-btn" class="btn btn-danger">Reset Tournament</button>
             <button id="clear-scores-btn" class="btn btn-warning">Clear Scores</button>
@@ -23,7 +23,7 @@
                 </div>
             </div>
             
-            <button class="btn btn-info" onclick="openLeaderboard()">All-Time Leaderboard 🏆</button>
+            <button type="button" id="alltime-nav-btn" class="btn btn-info" onclick="openLeaderboard()">All-Time Leaderboard 🏆</button>
             <button type="button" id="howto-btn" class="btn btn-info" onclick="openHowToModal()">How to Play 📖</button>
             <button type="button" id="general-info-nav-btn" class="btn btn-info" onclick="scrollToGeneralInfo()">General Info ℹ️</button>
             <button type="button" id="tutorial-launch-btn" class="btn btn-tutorial" onclick="startGuidedTutorial()">Guided Tutorial 🎯</button>
@@ -266,7 +266,7 @@
                     <div id="leaderboard"></div>
                 </section>
 
-                <section class="card alltime-leaderboard-card">
+                <section id="alltime-leaderboard-card" class="card alltime-leaderboard-card">
                     <div class="alltime-header">
                         <h2>👑 All-Time Leaderboard <span class="shared-badge">TAT + TAT 2</span></h2>
                         <select id="alltime-sort" class="alltime-sort-select" aria-label="Sort All-Time Leaderboard">
@@ -454,7 +454,7 @@
                     <article id="variant-info-secret" class="variant-guide-card" data-variant="secret">
                         <div class="variant-guide-card-header"><h4>🕵️ Secret Chess</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#8b5cf6;">🕵️ Secret</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
                         <p class="variant-guide-summary">Hidden setup phase where pawns conceal Secret Queens, Kings, or Queen Elizabeths.</p>
-                        <p class="variant-guide-rules">During setup, assign secret roles to your pawns (or click Auto-Assign) before locking in. Hidden roles stay masked from opponents and spectators until revealed.</p>
+                        <p class="variant-guide-rules">When posting a Secret Chess offer, configure at least <code>1</code> secret piece (<strong>Secret Queens</strong>, <strong>Secret Kings</strong>, or <strong>Queen Elizabeth Kings</strong>). During setup, assign secret roles to your pawns (or click Auto-Assign) before locking in; hidden roles stay masked from opponents and spectators until revealed.</p>
                     </article>
                     <article id="variant-info-fogofwar" class="variant-guide-card" data-variant="fogofwar">
                         <div class="variant-guide-card-header"><h4>🌫️ Fog of War</h4><div class="variant-guide-pills"><span class="variant-badge-pill" style="background:#64748b;">🌫️ Fog</span><span class="variant-bonus-pill">Variant Bonus</span></div></div>
@@ -519,27 +519,41 @@
             <div class="howto-body">
                 <div class="howto-section">
                     <h3>⏱️ Survival vs. Legacy Tournament Modes</h3>
-                    <p><strong>Legacy (Global Timer):</strong> Play as many games as you can during one shared countdown. At <code>00:00</code>, unfinished clocked games go to the player with more time left. <strong>Survival (Last Man Standing):</strong> Each player has a personal clock — win games to gain survival time until only one player remains!</p>
+                    <p><strong>Legacy (Global Timer):</strong> Play as many games as possible during one shared countdown. When the clock hits <code>00:00</code>, unfinished clocked games go to the player with more remaining game time (clockless Kung Fu games draw). <strong>Survival (Last Man Standing):</strong> Every player starts with a personal countdown — win games to earn bonus survival time and avoid hitting <code>00:00</code> (which eliminates you) until one survivor remains!</p>
                 </div>
                 <div class="howto-section">
-                    <h3>🚀 4 Steps to Create &amp; Start a Tournament</h3>
+                    <h3>🚀 4 Steps to Run a Tournament</h3>
                     <ol class="howto-list">
-                        <li><strong>Register Yourself:</strong> Type a guest name or log in via <strong>Account 👤</strong> to save permanent Elo, Tourney Time, and Wtd Pos (shared across TAT &amp; TAT 2).</li>
-                        <li><strong>Add Opponents (2+ Players):</strong> Click <strong>Default Register</strong> for 6 starter AI bots (<code>cpu -1</code> to <code>cpu 2</code>), add custom bots from Level <code>-1</code> (200 Elo) to Level <code>25</code> (3680 Elo), or invite friends.</li>
-                        <li><strong>Start Tournament:</strong> Pick <strong>Survival</strong> or <strong>Legacy</strong>, set hours &amp; minutes, choose allowed geometries &amp; variants, and click <strong>Start Tournament</strong>. Update settings mid-tournament with <strong>Update Tournament</strong> or add time with <code>+5m</code> / <code>+15m</code> / <code>+30m</code>.</li>
-                        <li><strong>Play or Spectate:</strong> Accept a challenge in <strong>Open Offers</strong> (10s human priority!) or post one in <strong>Create Game Offer</strong> (supports multi-player lobbies for 3P/4P games). Click <strong>👁️ Watch</strong> on any active game to spectate read-only.</li>
+                        <li><strong>Register Yourself:</strong> Enter a guest name (1 human per browser/device) or log in via <strong>Account 👤</strong> to save permanent Elo, W-L-D, Tourney Time, Avg Pos, and Avg Wtd Pos (shared across TAT &amp; TAT 2).</li>
+                        <li><strong>Add Opponents:</strong> Click <strong>Default Register</strong> for 6 starter AI bots (<code>cpu -1</code> to <code>cpu 2</code>), add custom <strong>Computer Player</strong> bots from Level <code>-1</code> (200 Elo Random) to Level <code>25</code> (3680 Elo Stockfish/Fairy-Stockfish), or have friends join on their devices. Minimums: <code>2+</code> players for 2P, <code>3+</code> for <strong>3-Player Hex</strong>, and <code>4+</code> for <strong>4-Player Cross</strong>.</li>
+                        <li><strong>Start &amp; Adjust Live:</strong> Pick <strong>Survival</strong> or <strong>Legacy</strong>, set <strong>Hours</strong> &amp; <strong>Minutes</strong>, choose allowed geometries/variants (click <strong>ℹ️</strong> chips for rules), and click <strong>Start Tournament</strong>. Mid-tournament, adjust settings with <strong>Update Tournament</strong> or extend time via <code>+5m</code> / <code>+15m</code> / <code>+30m</code>.</li>
+                        <li><strong>Play or Spectate:</strong> Accept a challenge in <strong>Open Offers</strong> (<strong>10s human priority</strong> before bots accept!) or post your own in <strong>Create Game Offer</strong>.</li>
                     </ol>
                 </div>
                 <div class="howto-section">
-                    <h3>♟️ Board Geometries &amp; Variants</h3>
+                    <h3>✍️ Custom Offers, Multi-Variant Combos &amp; Lobbies</h3>
                     <div class="howto-variants">
-                        <span class="howto-variant-item"><strong>Geometries:</strong> Standard 8×8, 4-Player Cross (14×14), 3-Player Hex, 2-Player Hex, 6×6 (optional same bishops), 4×4 (optional pawn center).</span>
-                        <span class="howto-variant-item"><strong>Variants:</strong> Freestyle (Chess 960), Kung Fu (real-time cooldowns, no clocks), Crazyhouse (drops), King of the Hill (d4/d5/e4/e5), Atomic (3×3 blast), Secret Chess (hidden roles), Fog of War (limited vision).</span>
+                        <span class="howto-variant-item"><strong>Clocks &amp; Targets:</strong> Pick <code>1m–90m</code>, multi-stage <strong>Classical</strong> (<code>120/40, 60/20, 15+30</code>), or <strong>USCF</strong> (<code>90/40, 30+30</code>), plus per-move <strong>Increment (sec)</strong>. Games <code>30m+</code> prompt to confirm moves. Multi-select <strong>Target Players</strong> with <code>Cmd</code>/<code>Ctrl</code>-click.</span>
+                        <span class="howto-variant-item"><strong>Board Geometries:</strong> Standard 8×8, <strong>4-Player Cross</strong> (14×14), <strong>3-Player Hex</strong>, <strong>2-Player Hex</strong>, <strong>6×6</strong> (optional <em>Same color bishops</em>), and <strong>4×4</strong> (optional <em>Fill center with pawns</em>).</span>
+                        <span class="howto-variant-item"><strong>Stackable Variants:</strong> Combine <strong>Freestyle</strong> (<code>Pos ID 0–959</code>), <strong>Kung Fu</strong> (<code>Cooldown 1–60s</code>, no turns/clocks), <strong>Crazyhouse</strong> (drops), <strong>King of the Hill</strong> (<code>d4/d5/e4/e5</code>), <strong>Atomic</strong> (<code>3×3</code> blast), <strong>Secret Chess</strong> (choose <strong>at least 1</strong> Secret Queen, King, or Queen Elizabeth), and <strong>Fog of War</strong> (limited vision).</span>
+                        <span class="howto-variant-item"><strong>Waiting Lobbies:</strong> <code>3P</code> and <code>4P</code> offers gather players in a live lobby (<code>3/3</code> or <code>4/4</code>) and launch everyone's board automatically once full.</span>
                     </div>
                 </div>
                 <div class="howto-section">
-                    <h3>🛠️ Managing Tournaments</h3>
-                    <p>Use <strong>Clear Scores</strong> to reset scores while keeping players registered, or <strong>Reset Tournament</strong> to wipe everything (your last roster is saved so you can bring everyone back with <strong>Restore Previous Setup</strong>!).</p>
+                    <h3>♟️ In-Game Board Controls &amp; Read-Only Spectating</h3>
+                    <div class="howto-variants">
+                        <span class="howto-variant-item"><strong>Controls:</strong> <strong>Variant Rule Banner</strong> above the board, <strong>Live Engine Eval Bar</strong> (<code>+</code>/<code>−</code>/<code>M#</code>), drag-or-click moves (click King onto Rook to castle), <strong>Move History</strong> scrubber (<code>⏮ ◀ ▶ ⏭</code> &amp; <code>←</code>/<code>→</code>/<code>Home</code>/<code>End</code>), <code>&lt; 3m</code> Time Scramble alert, Flip Board, Offer Draw, Resign, and Report Issue.</span>
+                        <span class="howto-variant-item"><strong>Variant Actions:</strong> <strong>Secret Chess</strong> setup card (click pawns to cycle roles or <strong>🎲 Auto-Assign &amp; Start</strong>, then <strong>✓ Confirm</strong>), <strong>Crazyhouse</strong> <code>🏠 Drop</code> reserve pocket, <strong>Kung Fu</strong> live piece cooldown bars, <strong>KOTH</strong> green hill squares, and <strong>3P/4P</strong> turn/elimination sidebar.</span>
+                        <span class="howto-variant-item"><strong>Read-Only Spectating:</strong> Click <strong>👁️ Watch</strong> in <strong>Games in Progress</strong> to watch live with move-history browsing. Actions stay locked, and Secret Chess roles &amp; Fog of War hidden pieces stay masked.</span>
+                    </div>
+                </div>
+                <div class="howto-section">
+                    <h3>🏆 Scoring, Multipliers &amp; Shared All-Time Leaderboard</h3>
+                    <p>Legacy wins earn <code>3×</code> game duration (<code>4.5×</code> 3P, <code>6×</code> 4P) and draws earn <code>1×</code>; Survival wins grant <code>1.5×</code>–<code>3×</code> bonus survival time — scaled by <strong>Underdog ELO rank</strong> (up to <code>1.40×</code>), <strong>Top-Opponent bonus</strong> (up to <code>1.24×</code>), <strong>Game Duration tier</strong> (up to <code>1.50×</code>), and <strong>Variant/Geometry bonus</strong> (up to <code>1.20×</code>). Sort the shared <strong>TAT + TAT 2 All-Time Leaderboard</strong> by <strong>Elo</strong>, <strong>Tourney Wins</strong>, <strong>Tourney Time</strong>, <strong>Game Wins</strong>, <strong>Avg Finish</strong>, or <strong>Avg Wtd Pos</strong>.</p>
+                </div>
+                <div class="howto-section">
+                    <h3>🛠️ Theme, Rematches &amp; Lifecycle Controls</h3>
+                    <p>Switch between Brutalist Light &amp; Dark mode anytime via <strong>🌓 Theme</strong>, report bugs via <strong>Report Issue</strong>, reset scores while keeping players via <strong>Clear Scores</strong>, or clear everything via <strong>Reset Tournament</strong> (saves your last roster for 1-click <strong>Restore Previous Setup</strong>). After finishing, use <strong>🔄 Rematch (Same Players)</strong> or <strong>⏱️ Continue (+15m)</strong>.</p>
                 </div>
             </div>
             <div class="howto-footer">
@@ -554,7 +568,7 @@
     <div id="tutorial-backdrop" class="tutorial-backdrop" style="display: none;" aria-hidden="true"></div>
     <div id="tutorial-coach" class="tutorial-coach" role="dialog" aria-modal="false" aria-labelledby="tutorial-step-title" style="display: none;">
         <div class="tutorial-coach-top">
-            <span id="tutorial-step-badge" class="tutorial-step-badge">Step 1 of 5</span>
+            <span id="tutorial-step-badge" class="tutorial-step-badge">Step 1 of 8</span>
             <div id="tutorial-step-dots" class="tutorial-step-dots" role="tablist" aria-label="Tutorial steps"></div>
             <button type="button" id="tutorial-close-btn" class="tutorial-close-btn" onclick="endGuidedTutorial(false)" aria-label="Exit tutorial">✕</button>
         </div>
@@ -569,9 +583,9 @@
         </div>
     </div>
 
-    <script src="hexRenderer.js?v=14"></script>
-    <script src="canvasRenderer.js?v=14"></script>
-    <script src="app.js?v=14"></script>
+    <script src="hexRenderer.js?v=15"></script>
+    <script src="canvasRenderer.js?v=15"></script>
+    <script src="app.js?v=15"></script>
     <script>
         function toggleReportMenu(e) {
             if (e) e.stopPropagation();

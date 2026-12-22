@@ -1318,9 +1318,8 @@ registerForm.addEventListener('submit', async (e) => {
                 const finalName = data.name || name;
                 localStorage.setItem(STORAGE_KEY, finalName);
                 myPlayerName = finalName;
-                if (typeof tutorialActive !== 'undefined' && tutorialActive && tutorialStepIndex === 0) {
-                    setTutorialStatusOverride(`✅ Registered as ${finalName}! Moving to Step 2...`, 'status-ready');
-                    scheduleTutorialAutoAdvance(0, 1, 700);
+                if (typeof advanceTutorialFromKey === 'function') {
+                    advanceTutorialFromKey('register_self', 'add_opponents', `✅ Registered as ${finalName}! Moving to Step 3...`, 700);
                 }
             }
 
@@ -1328,7 +1327,10 @@ registerForm.addEventListener('submit', async (e) => {
             isComputerCheckbox.checked = false;
             computerLevelSelect.disabled = true;
             if (typeof updateAuthUI === 'function') updateAuthUI();
-            setTimeout(updateStatus, 300);
+            await updateStatus();
+            if (isComputer && currentPlayers.length >= 2 && typeof advanceTutorialFromKey === 'function') {
+                advanceTutorialFromKey('add_opponents', 'modes_and_start', `✅ ${currentPlayers.length} players ready! Moving to Step 4...`, 800);
+            }
         } else {
             const errMsg = data.error || 'Error registering player';
             showMessage(escapeHtml(errMsg), 'error');
@@ -1400,18 +1402,16 @@ if (defaultRegisterBtn) {
                 showMessage(escapeHtml(summaryMsg), summaryType);
                 showInlineFeedback(registerFeedback, summaryMsg, summaryType);
                 await updateStatus();
-                if (typeof tutorialActive !== 'undefined' && tutorialActive && tutorialStepIndex === 1 && currentPlayers.length >= 2) {
-                    setTutorialStatusOverride(`✅ ${currentPlayers.length} players ready! Moving to Step 3...`, 'status-ready');
-                    scheduleTutorialAutoAdvance(1, 2, 800);
+                if (currentPlayers.length >= 2 && typeof advanceTutorialFromKey === 'function') {
+                    advanceTutorialFromKey('add_opponents', 'modes_and_start', `✅ ${currentPlayers.length} players ready! Moving to Step 4...`, 800);
                 }
             } else if (skippedCount === DEFAULT_CPU_LEVELS.length) {
                 const msg = 'All 6 default CPU players are already registered';
                 showMessage(msg, 'error');
                 showInlineFeedback(registerFeedback, msg, 'error');
                 await updateStatus();
-                if (typeof tutorialActive !== 'undefined' && tutorialActive && tutorialStepIndex === 1 && currentPlayers.length >= 2) {
-                    setTutorialStatusOverride(`✅ ${currentPlayers.length} players ready! Moving to Step 3...`, 'status-ready');
-                    scheduleTutorialAutoAdvance(1, 2, 800);
+                if (currentPlayers.length >= 2 && typeof advanceTutorialFromKey === 'function') {
+                    advanceTutorialFromKey('add_opponents', 'modes_and_start', `✅ ${currentPlayers.length} players ready! Moving to Step 4...`, 800);
                 }
             } else {
                 const msg = errors[0] || 'Error registering default CPU players';
@@ -1488,9 +1488,8 @@ if (startForm) {
                 }
                 showMessage(data.message, 'success');
                 await updateStatus();
-                if (typeof tutorialActive !== 'undefined' && tutorialActive && tutorialStepIndex === 2) {
-                    setTutorialStatusOverride('🎉 Tournament started! Moving to Step 4...', 'status-ready');
-                    scheduleTutorialAutoAdvance(2, 3, 700);
+                if (!isUpdating && typeof advanceTutorialFromKey === 'function') {
+                    advanceTutorialFromKey('modes_and_start', 'create_offers', '🎉 Tournament started! Moving to Step 5...', 700);
                 }
             } else {
                 showMessage(data.error, 'error');
@@ -1718,6 +1717,9 @@ createOfferForm.addEventListener('submit', async (e) => {
                 showMessage(data.message, 'success');
             } else if (!data.gameStarted) {
                 showMessage('Offer posted! Waiting for opponent...', 'success');
+                if (typeof advanceTutorialFromKey === 'function') {
+                    advanceTutorialFromKey('create_offers', 'open_offers', '📢 Offer posted! Moving to Step 6 (Open Offers)...', 700);
+                }
             } else {
                 showMessage('Offer created', 'success');
             }
@@ -2176,6 +2178,7 @@ async function handleSignup() {
             if (menu) menu.classList.remove('show');
             showMessage(`Account "${escapeHtml(data.username)}" created! Shared across TAT & TAT 2.`, 'success');
             refreshAllTimeLeaderboard();
+            if (typeof tutorialActive !== 'undefined' && tutorialActive) syncGuidedTutorialState();
         } else {
             const errMsg = data.error || 'Signup failed';
             showMessage(escapeHtml(errMsg), 'error');
@@ -2213,6 +2216,7 @@ async function handleLogin() {
             showMessage(`Welcome back, ${escapeHtml(data.username)}!`, 'success');
             refreshAllTimeLeaderboard();
             updateStatus();
+            if (typeof tutorialActive !== 'undefined' && tutorialActive) syncGuidedTutorialState();
         } else {
             const errMsg = data.error || 'Login failed';
             showMessage(escapeHtml(errMsg), 'error');
@@ -2555,6 +2559,30 @@ function clearTutorialHighlights() {
     document.querySelectorAll('.tutorial-pulse-focus').forEach(el => el.classList.remove('tutorial-pulse-focus'));
 }
 
+function findTutorialStepIndex(stepKey) {
+    return getTutorialSteps().findIndex(s => s.key === stepKey);
+}
+
+function getCurrentTutorialStepKey() {
+    const steps = getTutorialSteps();
+    const step = steps[tutorialStepIndex];
+    return step ? step.key : null;
+}
+
+function advanceTutorialFromKey(expectedKey, nextKey, statusText, delayMs = 700) {
+    if (typeof tutorialActive === 'undefined' || !tutorialActive) return;
+    if (getCurrentTutorialStepKey() !== expectedKey) return;
+    const nextIdx = findTutorialStepIndex(nextKey);
+    if (nextIdx < 0) return;
+    setTutorialStatusOverride(statusText, 'status-ready');
+    scheduleTutorialAutoAdvance(tutorialStepIndex, nextIdx, delayMs);
+}
+
+function isBannerVisible(id) {
+    const el = document.getElementById(id);
+    return Boolean(el && el.style.display !== 'none' && el.offsetParent !== null);
+}
+
 function getTutorialSteps() {
     const humanReg = isHumanRegistered();
     const playerCount = currentPlayers.length;
@@ -2573,16 +2601,41 @@ function getTutorialSteps() {
         ? offers.find(o => o.creator === myPlayerName || o.player === myPlayerName || (Array.isArray(o.acceptedBy) && o.acceptedBy.includes(myPlayerName)))
         : null;
 
+    const startSpotlights = ['start-card'];
+    if (isBannerVisible('finished-tournament-banner')) startSpotlights.push('finished-tournament-banner');
+    if (isBannerVisible('restore-setup-banner')) startSpotlights.push('restore-setup-banner');
+
     return [
         {
-            title: 'Register Yourself',
+            key: 'overview_bar',
+            title: 'Top Bar, Theme Toggle & Shared Accounts',
+            spotlightIds: ['top-bar-card'],
+            wideTopCoach: false,
+            focusSelectors: ['#theme-toggle-btn', '#account-btn', '#alltime-nav-btn'],
+            bodyHtml: `
+                <ul>
+                    <li><strong>🌓 Theme:</strong> Switch between Brutalist Light &amp; Dark themes anytime.</li>
+                    <li><strong>Account 👤:</strong> Sign Up or Log In with a permanent account shared across <strong>TAT &amp; TAT 2</strong> (tracks Elo, W-L-D, 🏆 Wins, Tourney Time, Avg Pos &amp; Avg Wtd Pos) — or play as a guest (1 human per browser/device).</li>
+                    <li><strong>Quick Controls:</strong> <strong>All-Time Leaderboard 🏆</strong>, <strong>How to Play 📖</strong>, <strong>General Info ℹ️</strong>, <strong>Report Issue</strong>, <strong>Clear Scores</strong> (keeps players), and <strong>Reset Tournament</strong> (saves your roster for 1-click restore).</li>
+                </ul>
+            `,
+            status: (authToken && authUsername)
+                ? { text: `✅ Logged in as ${authUsername} — permanent stats active! Click Next Step →`, cls: 'status-ready' }
+                : { text: '💡 Playing as Guest — log in via Account 👤 above, or click Next Step →', cls: 'status-waiting' },
+            nextLabel: 'Next: Register Player →',
+            nextDisabled: false,
+            isComplete: true
+        },
+        {
+            key: 'register_self',
+            title: 'Register Yourself (Human Player)',
             spotlightIds: ['register-card'],
             focusSelectors: humanReg ? [] : (isComputerCheckbox && isComputerCheckbox.checked ? ['#is-computer'] : ['#player-name', '#register-form button[type="submit"]']),
             bodyHtml: `
                 <ul>
-                    <li>Enter your name in <strong>Player Name</strong>.</li>
-                    <li>Keep <strong>Computer Player</strong> unchecked for yourself (we'll add AI bots in Step 2).</li>
-                    <li>Click <strong>Register</strong>. Tip: log in via <strong>Account 👤</strong> to save permanent Elo across TAT &amp; TAT 2!</li>
+                    <li>Enter your name in <strong>Player Name</strong> (auto-filled when logged into an account).</li>
+                    <li>Keep <strong>Computer Player</strong> unchecked for yourself — <strong>1 human per browser/device</strong>, and refreshing auto-resyncs your registration.</li>
+                    <li>Click <strong>Register</strong> to join, or skip if running an all-bot tournament.</li>
                 </ul>
             `,
             status: humanReg
@@ -2590,88 +2643,166 @@ function getTutorialSteps() {
                 : (isComputerCheckbox && isComputerCheckbox.checked
                     ? { text: '⚠️ Uncheck "Computer Player" first to register yourself as a human!', cls: 'status-warn' }
                     : { text: '👉 Type your name in Player Name and click Register.', cls: 'status-waiting' }),
-            nextLabel: humanReg ? 'Next Step →' : 'Skip (Bots Only) →',
+            nextLabel: humanReg ? 'Next: Add Opponents →' : 'Skip (Bots Only) →',
             nextDisabled: false,
             isComplete: humanReg
         },
         {
-            title: 'Add Opponents (2+ Players Needed)',
+            key: 'add_opponents',
+            title: 'Add AI Bots & Opponents (2P, 3P & 4P)',
             spotlightIds: ['register-card'],
             focusSelectors: playerCount < 2 ? ['#default-register-btn', '.computer-player-row'] : [],
             bodyHtml: `
-                <p>A tournament needs at least <strong>2 players</strong>. Mix any of these:</p>
+                <p>Minimums: <strong>2+ players</strong> for 2P (<code>Standard</code>, <code>2-Hex</code>, <code>6×6</code>, <code>4×4</code>), <strong>3+</strong> for <strong>3-Player Hex</strong>, and <strong>4+</strong> for <strong>4-Player (Cross)</strong>.</p>
                 <ol>
-                    <li><strong>1-Click AI Pack:</strong> Click <strong>Default Register</strong> to add 6 starter bots (<code>cpu -1</code> to <code>cpu 2</code>).</li>
-                    <li><strong>Custom AI Bot:</strong> Check <strong>Computer Player</strong>, choose Level <code>-1</code> to <code>25</code>, name your bot, and click <strong>Register</strong>.</li>
-                    <li><strong>Friends:</strong> Have friends open this page on their devices and register.</li>
+                    <li><strong>Default Register:</strong> 1-click pack of 6 starter bots (<code>cpu -1</code>, <code>-0.5</code>, <code>0</code>, <code>0.5</code>, <code>1</code>, <code>2</code>).</li>
+                    <li><strong>Custom AI Bot:</strong> Check <strong>Computer Player</strong>, choose Level <code>-1</code> (200 Elo Random) to Level <code>25</code> (3680 Elo Stockfish/Fairy-Stockfish), name it, and click <strong>Register</strong>.</li>
+                    <li><strong>Friends:</strong> Have friends open this URL on their own devices and register — watch the live roster list update below.</li>
                 </ol>
             `,
-            status: playerCount < 2
-                ? { text: `⏳ ${playerCount} / 2 minimum players registered — add at least ${2 - playerCount} more!`, cls: 'status-waiting' }
-                : { text: `✅ ${playerCount} players registered! Add more bots if you'd like, or click Next Step →`, cls: 'status-ready' },
-            nextLabel: 'Next: Start Settings →',
+            status: (() => {
+                if (playerCount < 2) {
+                    return { text: `⏳ ${playerCount} / 2 minimum players registered — add at least ${2 - playerCount} more!`, cls: 'status-waiting' };
+                }
+                const ready2p = '2P ✅';
+                const ready3p = playerCount >= 3 ? '3P Hex ✅' : `3P Hex (${playerCount}/3)`;
+                const ready4p = playerCount >= 4 ? '4P Cross ✅' : `4P Cross (${playerCount}/4)`;
+                return { text: `✅ ${playerCount} players ready — ${ready2p} · ${ready3p} · ${ready4p}.`, cls: 'status-ready' };
+            })(),
+            nextLabel: 'Next: Modes & Start →',
             nextDisabled: playerCount < 2,
             isComplete: playerCount >= 2
         },
         {
-            title: 'Configure Mode, Geometries & Start',
-            spotlightIds: ['start-card'],
+            key: 'modes_and_start',
+            title: 'Tournament Modes, Geometries/Variants & Time Controls',
+            spotlightIds: startSpotlights,
             focusSelectors: isRunning ? [] : ['#tournament-mode', '#duration-minutes', '#start-form button[type="submit"]'],
             bodyHtml: `
-                <ol>
-                    <li>Pick <strong>Survival</strong> (last player standing) or <strong>Legacy</strong> (shared global countdown) mode.</li>
-                    <li>Set hours &amp; minutes (default <strong>30m</strong> is great for multiple games).</li>
-                    <li>Choose allowed <strong>Board Geometries</strong> &amp; <strong>Normal Variants</strong>, then click <strong>Start Tournament</strong>!</li>
-                </ol>
+                <ul>
+                    <li><strong>Survival vs. Legacy:</strong> <strong>Survival</strong> gives each player a personal clock (win games to earn <code>1.5×–3×</code> survival time; <code>00:00</code> eliminates until 1 survivor wins). <strong>Legacy</strong> uses one shared countdown (<code>3×/4.5×/6×</code> win points; unfinished clocked games go to higher game clock, Kung Fu draws).</li>
+                    <li><strong>Geometries &amp; Variants:</strong> Toggle <strong>Allow Variants</strong> to pick from all <strong>7 Board Geometries</strong> &amp; <strong>7 Normal Variants</strong> (click any <strong>ℹ️</strong> chip to read rules).</li>
+                    <li><strong>Live Updates, Extensions &amp; Rematches:</strong> Edit settings mid-tournament with <strong>Update Tournament</strong> or add time (<code>+5m</code> / <code>+15m</code> / <code>+30m</code>). After finishing or resetting, use <strong>🔄 Rematch (Same Players)</strong>, <strong>⏱️ Continue (+15m)</strong>, or <strong>Restore Previous Setup</strong>.</li>
+                </ul>
             `,
             status: isRunning
                 ? { text: `🎉 Tournament is LIVE (${formatTime(latestStatusData.remainingTime)} left)! Click Next Step →`, cls: 'status-ready' }
-                : { text: '👉 Click the green "Start Tournament" button when your settings look good.', cls: 'status-waiting' },
-            nextLabel: 'Next: Play a Game →',
+                : { text: '👉 Choose your mode, duration & allowed variants, then click Start Tournament.', cls: 'status-waiting' },
+            nextLabel: 'Next: Custom Offers →',
             nextDisabled: !isRunning,
             isComplete: isRunning
         },
         {
-            title: 'Make or Take a Game Offer',
-            spotlightIds: ['create-offer-card', 'open-offers-card'],
+            key: 'create_offers',
+            title: 'Create Custom Game Offers & Stack Variants',
+            spotlightIds: ['create-offer-card'],
             wideTopCoach: true,
-            focusSelectors: acceptableOffers.length > 0 ? ['#create-offer-form button[type="submit"]', '#open-offers .btn-success'] : ['#create-offer-form button[type="submit"]'],
+            focusSelectors: ['#offer-time-control', '#create-offer-form button[type="submit"]'],
             bodyHtml: `
-                <p>Games start in <strong>two ways</strong> (and 3P/4P offers gather players in a lobby first):</p>
-                <div class="tutorial-dual-options">
+                <div class="tutorial-grid-3">
                     <div class="tutorial-option-card">
-                        <strong class="option-heading">✍️ Option 1: Make an Offer (Left Card)</strong>
-                        Choose Time Control, Board Geometry (Standard, 4P Cross, Hex, 6×6, 4×4), and Variants, then click <strong>Post Offer</strong>.
+                        <strong class="option-heading">⏱️ Clocks &amp; Targets</strong>
+                        Choose <code>1m–90m</code>, multi-stage <strong>Classical</strong> or <strong>USCF</strong>, and per-move <strong>Increment (sec)</strong> (<code>30m+</code> enables move confirmation). Use <strong>Target Players</strong> (<code>Any</code> or <code>Cmd/Ctrl</code>-click rivals).
                     </div>
                     <div class="tutorial-option-card">
-                        <strong class="option-heading">📢 Option 2: Take an Offer (Right Card)</strong>
-                        Humans get a <strong>10s priority head start</strong> before bots accept! Click <strong>Accept as &lt;Name&gt;</strong> to jump in.
+                        <strong class="option-heading">⬛ Geometry + Combos</strong>
+                        Pick 1 <strong>Board Geometry</strong> (<code>Standard 8×8</code>, <code>4P Cross</code>, <code>3-Hex</code>, <code>2-Hex</code>, <code>6×6</code> + <em>Same color bishops</em>, <code>4×4</code> + <em>Fill center with pawns</em>) and stack <strong>multiple Normal Variants</strong>!
+                    </div>
+                    <div class="tutorial-option-card">
+                        <strong class="option-heading">⚙️ Variant Settings</strong>
+                        <strong>Freestyle</strong> <code>Pos ID (0–959)</code>, <strong>Kung Fu</strong> <code>Cooldown (1–60s)</code>, <strong>Secret Chess</strong> (set <strong>at least 1</strong> Secret Queen, King, or Queen Elizabeth!), plus <strong>Crazyhouse</strong>, <strong>KOTH</strong>, <strong>Atomic</strong> &amp; <strong>Fog of War</strong>. Live rule preview appears below.
                     </div>
                 </div>
             `,
             status: (() => {
-                if (myPostedOffer) return { text: '⏳ Option 1 active: Your offer is posted! Waiting for opponent(s) to join.', cls: 'status-ready' };
-                if (acceptableOffers.length > 0) return { text: `✅ ${acceptableOffers.length} open offer${acceptableOffers.length === 1 ? '' : 's'} ready to accept, or post a custom offer on the left!`, cls: 'status-ready' };
-                if (isRunning) return { text: '💡 Post your own offer on the left now, or wait a moment for bot offers to appear on the right.', cls: 'status-waiting' };
-                return { text: '👉 Start the tournament first to unlock matchmaking offers.', cls: 'status-waiting' };
+                if (myPostedOffer) return { text: '✅ Your offer is posted! Click Next Step → to inspect Open Offers & Lobbies.', cls: 'status-ready' };
+                if (latestActiveGamesCount > 0) return { text: `✅ ${latestActiveGamesCount} active game${latestActiveGamesCount === 1 ? '' : 's'} running — click Next Step → for Open Offers & Lobbies.`, cls: 'status-ready' };
+                return { text: '💡 Configure a custom match and click Post Offer (or click Next Step → to explore Open Offers).', cls: 'status-waiting' };
             })(),
-            nextLabel: 'Next: Standings & Tips →',
+            nextLabel: 'Next: Open Offers & Lobbies →',
+            nextDisabled: false,
+            isComplete: Boolean(myPostedOffer) || latestActiveGamesCount > 0
+        },
+        {
+            key: 'open_offers',
+            title: 'Open Offers, 10s Human Priority & 3P/4P Lobbies',
+            spotlightIds: ['open-offers-card', 'create-offer-card'],
+            wideTopCoach: true,
+            focusSelectors: acceptableOffers.length > 0 ? ['#open-offers .btn-success'] : ['#create-offer-form button[type="submit"]'],
+            bodyHtml: `
+                <div class="tutorial-dual-options">
+                    <div class="tutorial-option-card">
+                        <strong class="option-heading">📢 10s Human Priority &amp; 1v1 Offers</strong>
+                        Humans get a <strong>10-second priority head start</strong> on new offers before AI bots can accept! Click <strong>Accept as &lt;Name&gt;</strong> on any 2P offer to jump straight onto the board.
+                    </div>
+                    <div class="tutorial-option-card">
+                        <strong class="option-heading">👥 3-Player (3/3) &amp; 4-Player (4/4) Lobbies</strong>
+                        Multi-player offers show a live lobby roster (<code>1/3</code>, <code>2/4</code>...) as humans &amp; bots join, automatically launching everyone's board once full. Posting a new 1v1 offer replaces your old one.
+                    </div>
+                </div>
+            `,
+            status: (() => {
+                if (myPostedOffer) return { text: '⏳ Your offer is live! Waiting for opponent(s) to join (or click Next Step → for board controls).', cls: 'status-ready' };
+                if (acceptableOffers.length > 0) return { text: `✅ ${acceptableOffers.length} open offer${acceptableOffers.length === 1 ? '' : 's'} ready to accept on the right!`, cls: 'status-ready' };
+                if (isRunning) return { text: '💡 Post an offer on the left or wait a moment for bot offers to appear on the right.', cls: 'status-waiting' };
+                return { text: '👉 Start the tournament first to unlock Open Offers.', cls: 'status-waiting' };
+            })(),
+            nextLabel: 'Next: Board & Spectating →',
             nextDisabled: false,
             isComplete: isRunning && (latestActiveGamesCount > 0 || offers.length > 0)
         },
         {
-            title: 'Standings, Spectating & Controls',
-            spotlightIds: ['standings-card'],
+            key: 'board_and_spectate',
+            title: 'In-Game Board Tools, Variant Mechanics & Spectating',
+            spotlightIds: ['active-games-card'],
             wideTopCoach: true,
-            focusSelectors: [],
+            focusSelectors: ['#active-games a', '#active-games button'],
             bodyHtml: `
-                <ul>
-                    <li><strong>🏆 Standings &amp; All-Time Leaderboard:</strong> Track live Survival clocks or Legacy scores alongside the shared TAT + TAT 2 leaderboard.</li>
-                    <li><strong>👀 Read-Only Spectating:</strong> Click <strong>👁️ Watch</strong> on any match in <strong>Games in Progress</strong> to watch live without interfering.</li>
-                    <li><strong>🛠️ Reset &amp; Restore:</strong> Use <strong>Clear Scores</strong> (keeps players) or <strong>Reset Tournament</strong> (saves your last roster for 1-click restore!).</li>
-                </ul>
+                <div class="tutorial-grid-3">
+                    <div class="tutorial-option-card">
+                        <strong class="option-heading">👁️ Live Games &amp; Spectating</strong>
+                        Rejoin your active match anytime, or click <strong>👁️ Watch</strong> to spectate read-only — moves, draw &amp; resign stay locked, and hidden <strong>Secret Chess</strong> / <strong>Fog of War</strong> info stays masked.
+                    </div>
+                    <div class="tutorial-option-card">
+                        <strong class="option-heading">♟️ Board Controls (game.html)</strong>
+                        <strong>Variant Rule Banner</strong>, <strong>Live Engine Eval Bar</strong>, drag-or-click moves (click King onto Rook to castle), <strong>Move History</strong> (<code>⏮ ◀ ▶ ⏭</code> &amp; arrow keys), <code>&lt; 3m</code> Time Scramble alert, Flip Board, Offer Draw, Resign &amp; Report Issue.
+                    </div>
+                    <div class="tutorial-option-card">
+                        <strong class="option-heading">⚡ Variant Actions In-Game</strong>
+                        <strong>Secret Chess</strong> setup card (or <strong>🎲 Auto-Assign &amp; Start</strong>), <strong>Crazyhouse</strong> <code>🏠 Drop</code> pocket reserves, <strong>Kung Fu</strong> real-time cooldown bars, <strong>KOTH</strong> green hill squares, and <strong>3P/4P</strong> turn &amp; elimination sidebar.
+                    </div>
+                </div>
             `,
-            status: { text: "🚀 You're ready for Chess TAT 2 — good luck!", cls: 'status-ready' },
+            status: latestActiveGamesCount > 0
+                ? { text: `✅ ${latestActiveGamesCount} game${latestActiveGamesCount === 1 ? '' : 's'} live below — click to play or 👁️ Watch!`, cls: 'status-ready' }
+                : { text: '💡 Games in progress appear right here once an offer is accepted or a lobby fills.', cls: 'status-waiting' },
+            nextLabel: 'Next: Scoring & Full Guide →',
+            nextDisabled: false,
+            isComplete: true
+        },
+        {
+            key: 'standings_and_guide',
+            title: 'Scoring Multipliers, All-Time Leaderboard & Full Guide',
+            spotlightIds: ['standings-card', 'alltime-leaderboard-card', 'general-info-card'],
+            wideTopCoach: true,
+            focusSelectors: ['#alltime-sort'],
+            bodyHtml: `
+                <div class="tutorial-grid-3">
+                    <div class="tutorial-option-card">
+                        <strong class="option-heading">🏆 Scoring &amp; Multipliers</strong>
+                        Legacy wins earn <code>3×</code> duration (<code>4.5×</code> 3P, <code>6×</code> 4P) &amp; draws <code>1×</code>; Survival wins add <code>1.5×–3×</code> time — scaled by <strong>Underdog ELO</strong> (up to <code>1.40×</code>), <strong>Top-Opponent</strong> (<code>1.24×</code>), <strong>Game Length</strong> (<code>1.50×</code>) &amp; <strong>Variant Bonus</strong> (<code>1.20×</code>).
+                    </div>
+                    <div class="tutorial-option-card">
+                        <strong class="option-heading">👑 Shared All-Time Leaderboard</strong>
+                        Permanent stats across <strong>TAT &amp; TAT 2</strong> — sort right here (or from the top bar) by <strong>Elo</strong>, <strong>Tourney Wins</strong>, <strong>Tourney Time</strong>, <strong>Game Wins</strong>, <strong>Avg Finish</strong>, or <strong>Avg Wtd Pos</strong>.
+                    </div>
+                    <div class="tutorial-option-card">
+                        <strong class="option-heading">ℹ️ General Info &amp; 13 Cards</strong>
+                        Scroll down through the expanded guide below anytime for full rules on Survival, Legacy, and every Board Geometry &amp; Chess Variant in Chess TAT 2!
+                    </div>
+                </div>
+            `,
+            status: { text: "🚀 You've toured everything in Chess TAT 2 — good luck & have fun!", cls: 'status-ready' },
             nextLabel: '🎉 Finish Tutorial',
             nextDisabled: false,
             isComplete: true
@@ -2694,11 +2825,23 @@ function renderTutorialHelperRow() {
     const helperRow = document.getElementById('tutorial-helper-row');
     if (!helperRow) return;
     const buttons = [];
-    if (tutorialStepIndex === 0) {
+    const currentKey = getCurrentTutorialStepKey();
+    if (currentKey === 'overview_bar' || currentKey === 'register_self') {
         if (latestStatusData && latestStatusData.isRunning) {
-            buttons.push(`<button type="button" class="tutorial-helper-link" onclick="goToTutorialStep(3)">Jump to Step 4 (Join a Match) →</button>`);
+            const openIdx = findTutorialStepIndex('open_offers');
+            if (openIdx >= 0) {
+                buttons.push(`<button type="button" class="tutorial-helper-link" onclick="goToTutorialStep(${openIdx})">Jump to Step ${openIdx + 1} (Open Offers) →</button>`);
+            }
         } else if (isHumanRegistered() && currentPlayers.length >= 2) {
-            buttons.push(`<button type="button" class="tutorial-helper-link" onclick="goToTutorialStep(2)">Jump to Step 3 (Start Tournament) →</button>`);
+            const startIdx = findTutorialStepIndex('modes_and_start');
+            if (startIdx >= 0) {
+                buttons.push(`<button type="button" class="tutorial-helper-link" onclick="goToTutorialStep(${startIdx})">Jump to Step ${startIdx + 1} (Start Tournament) →</button>`);
+            }
+        } else if (currentKey === 'overview_bar') {
+            const regIdx = findTutorialStepIndex('register_self');
+            if (regIdx >= 0) {
+                buttons.push(`<button type="button" class="tutorial-helper-link" onclick="goToTutorialStep(${regIdx})">Jump to Step ${regIdx + 1} (Register) →</button>`);
+            }
         }
         if (currentPlayers.length > 0 || (latestStatusData && latestStatusData.isRunning)) {
             buttons.push(`<button type="button" class="tutorial-helper-link" onclick="if(resetBtn) resetBtn.click()">Want a blank slate? Reset Tournament</button>`);
@@ -2853,6 +2996,9 @@ function syncGuidedTutorialState(options = {}) {
         nextBtn.disabled = Boolean(step.nextDisabled);
     }
 
+    if (options.shouldScroll && step.key === 'standings_and_guide' && typeof setGeneralInfoCollapsed === 'function') {
+        setGeneralInfoCollapsed(false);
+    }
     positionTutorialCoach();
     applyTutorialVisuals(step, Boolean(options.shouldScroll));
     positionTutorialCoach();
@@ -2921,7 +3067,9 @@ window.endGuidedTutorial = (markCompleted = false) => {
 document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     const howtoModal = document.getElementById('howto-modal');
+    const lbModal = document.getElementById('leaderboard-modal');
     if (howtoModal && howtoModal.style.display === 'flex') closeHowToModal();
+    else if (lbModal && lbModal.style.display === 'flex') closeLeaderboard();
     else if (celebrationModal && celebrationModal.classList.contains('show')) closeCelebration();
     else if (tutorialActive) endGuidedTutorial(false);
 });

@@ -25,8 +25,8 @@ The server will run on `http://localhost:3000`.
 *   **Built-In Onboarding & Theme Toggle**:
     *   Brutalist Light & Dark **🌓 Theme** toggle.
     *   Collapsible **Getting Started** 4-step live checklist and **General Info ℹ️** variant/geometry guide right on the dashboard.
-    *   **How to Play 📖** modal explaining Survival & Legacy modes, scoring rules, variants, and controls.
-    *   **Guided Tutorial 🎯** interactive 5-step spotlight walkthrough that follows along and auto-advances as you complete each action.
+    *   **How to Play 📖** modal covering Survival & Legacy modes, setup, custom multi-variant offers & lobbies, in-game board controls & spectating, scoring multipliers, shared All-Time Leaderboard, theme toggle, and lifecycle controls.
+    *   **Guided Tutorial 🎯** interactive 8-step spotlight walkthrough covering the top bar/theme/accounts, player registration, AI bots & 2P/3P/4P minimums, tournament modes & live adjustments, custom offer combos, Open Offers & lobbies, in-game board tools & spectating, and scoring/leaderboard/full guide.
 *   **Player Registration & Shared Accounts**:
     *   Register as a guest (1 human player per browser/device) or log in via **Account 👤** (shared Elo, Tourney Time, and Avg Weighted Position across TAT & TAT 2).
     *   Add AI opponents in one click with **Default Register**, or add custom bots from Level `-1` (Random) up to Level `25`.
