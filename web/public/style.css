@@ -2249,6 +2249,18 @@ body.tutorial-active-top .message {
     color: var(--text-muted);
 }
 
+.general-info-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+}
+
+.general-info-walkthrough-btn {
+    padding: 0.5rem 0.95rem;
+    font-size: 0.8rem;
+}
+
 .general-info-toggle-btn {
     padding: 0.5rem 0.95rem;
     font-size: 0.8rem;
@@ -2263,6 +2275,34 @@ body.tutorial-active-top .message {
 .general-info-toggle-btn:hover {
     background: var(--secondary);
     color: #111111;
+}
+
+.general-info-jump-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-bottom: 1.15rem;
+    padding-bottom: 0.9rem;
+    border-bottom: 2px dashed var(--border);
+}
+
+.general-info-jump-pill {
+    appearance: none;
+    background: var(--bg);
+    color: var(--text);
+    border: 2px solid var(--border);
+    padding: 0.32rem 0.7rem;
+    font-size: 0.78rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: transform 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.general-info-jump-pill:hover {
+    background: var(--secondary);
+    color: #111111;
+    transform: translate(-1px, -1px);
+    box-shadow: 2px 2px 0px var(--border);
 }
 
 .general-info-body {
@@ -2280,6 +2320,7 @@ body.tutorial-active-top .message {
     color: var(--primary);
     text-transform: uppercase;
     letter-spacing: 0.3px;
+    scroll-margin-top: 2rem;
 }
 
 .general-info-overview-grid {
@@ -2302,6 +2343,7 @@ body.tutorial-active-top .message {
     font-size: 0.88rem;
     line-height: 1.48;
     color: var(--text);
+    scroll-margin-top: 2rem;
 }
 
 .general-info-tile strong {
@@ -2311,11 +2353,20 @@ body.tutorial-active-top .message {
     margin-bottom: 0.35rem;
 }
 
+.general-info-list {
+    margin: 0.25rem 0 0;
+    padding-left: 1.15rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+}
+
 .general-info-tile p {
     margin: 0;
 }
 
-.general-info-tile p strong {
+.general-info-tile p strong,
+.general-info-list li strong {
     display: inline;
     font-size: inherit;
     color: var(--primary);
@@ -2452,6 +2503,14 @@ body.tutorial-active-top .message {
     .general-info-header {
         flex-direction: column;
         align-items: stretch;
+    }
+
+    .general-info-header-actions {
+        width: 100%;
+    }
+
+    .general-info-walkthrough-btn {
+        flex: 1;
     }
 
     .general-info-toggle-btn {

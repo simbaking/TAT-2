@@ -24,7 +24,7 @@ The server will run on `http://localhost:3000`.
 
 *   **Built-In Onboarding & Theme Toggle**:
     *   Brutalist Light & Dark **🌓 Theme** toggle.
-    *   Collapsible **Getting Started** 4-step live checklist and **General Info ℹ️** variant/geometry guide right on the dashboard.
+    *   Collapsible **Getting Started** 4-step live checklist and comprehensive **General Info ℹ️** reference covering Survival & Legacy modes, exact scoring/ELO formulas, shared accounts & AI levels (`-1` to `25`), custom offers/stacking/lobbies, board controls & spectating, lifecycle/theme controls, and all 6 Board Geometries & 7 Stackable Variants (with quick-jump pills and `ℹ️` rule chips in both Start Tournament and Create Game Offer).
     *   **How to Play 📖** modal covering Survival & Legacy modes, setup, custom multi-variant offers & lobbies, in-game board controls & spectating, scoring multipliers, shared All-Time Leaderboard, theme toggle, and lifecycle controls.
     *   **Guided Tutorial 🎯** interactive 8-step spotlight walkthrough covering the top bar/theme/accounts, player registration, AI bots & 2P/3P/4P minimums, tournament modes & live adjustments, custom offer combos, Open Offers & lobbies, in-game board tools & spectating, and scoring/leaderboard/full guide.
 *   **Player Registration & Shared Accounts**:

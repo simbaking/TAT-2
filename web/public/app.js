@@ -90,13 +90,15 @@ const VARIANT_QUICK_INFO = {
     crazyhouse: { label: '🏠 Crazyhouse', summary: 'Captured pieces enter your Drop Reserve to place on empty squares on your turn.' },
     kingofthehill: { label: '⛰️ King of the Hill', summary: 'Win by checkmate or moving your King onto d4, d5, e4, or e5.' },
     atomic: { label: '💥 Atomic Chess', summary: 'Captures trigger a 3×3 blast destroying adjacent non-pawns. Kings cannot capture.' },
-    secret: { label: '🕵️ Secret Chess', summary: 'Hidden setup phase where pawns conceal Secret Queens, Kings, or Queen Elizabeths.' },
-    fogofwar: { label: '🌫️ Fog of War', summary: 'Limited vision — you only see squares your pieces occupy or attack.' },
+    secret: { label: '🕵️ Secret Chess', summary: 'Hidden pawn roles (1+ required). Secret Queens/Kings reveal on non-pawn moves; extra Kings freeze when mated; Queen Elizabeths promote to extra Kings.' },
+    fogofwar: { label: '🌫️ Fog of War', summary: 'Limited vision — you only see squares your pieces occupy or can legally move to.' },
     '4player': { label: '👥 4-Player (Cross)', summary: '14×14 cross-shaped free-for-all chess for 4 players (Red, Blue, Yellow, Green).' },
     '3player_hex': { label: '⬡ 3-Player Hex', summary: 'Three-way hexagonal chess lobby (3/3 players required).' },
     '2player_hex': { label: '⬡ 2-Player Hex', summary: 'Head-to-head hexagonal chess on a 91-cell hex board.' },
     '6x6': { label: '⬛ 6×6 Board', summary: 'Compact 6×6 board with optional same-color bishops.' },
-    '4x4': { label: '⬛ 4×4 Board', summary: 'Ultra-fast 4×4 board with optional pawn center.' }
+    '6x6_same_bishop': { label: '⬛ 6×6 (Same Bishops)', summary: '6×6 setup where White and Black bishops share the same square color.' },
+    '4x4': { label: '⬛ 4×4 Board', summary: 'Ultra-fast 4×4 board with optional pawn center.' },
+    '4x4_pawn_center': { label: '⬛ 4×4 (Pawn Center)', summary: '4×4 micro-board starting with 4 pawns on b2, c2, b3, c3.' }
 };
 let myPlayerName = localStorage.getItem(STORAGE_KEY);
 let lastSyncedServerConfigKey = null;
@@ -172,7 +174,15 @@ function updateOfferVariantDesc() {
     const geometry = document.querySelector('input[name="geometry"]:checked')?.value || 'standard';
     const checkedVariants = Array.from(document.querySelectorAll('input[name="variants"]:checked')).map(cb => cb.value);
     const activeKeys = [];
-    if (geometry !== 'standard') activeKeys.push(geometry);
+    if (geometry !== 'standard') {
+        activeKeys.push(geometry);
+        if (geometry === '6x6' && document.getElementById('offer-6x6-same-bishop')?.checked) {
+            activeKeys.push('6x6_same_bishop');
+        }
+        if (geometry === '4x4' && document.getElementById('offer-4x4-pawn-center')?.checked) {
+            activeKeys.push('4x4_pawn_center');
+        }
+    }
     checkedVariants.forEach(v => {
         if (!activeKeys.includes(v)) activeKeys.push(v);
     });
@@ -1553,6 +1563,10 @@ offerGeometryRadios.forEach(radio => radio.addEventListener('change', () => {
     handleVariantUIChange();
     saveTournamentSetup({ offerGeometry: document.querySelector('input[name="geometry"]:checked')?.value || 'standard' });
 }));
+const offer6x6SameBishopCb = document.getElementById('offer-6x6-same-bishop');
+if (offer6x6SameBishopCb) offer6x6SameBishopCb.addEventListener('change', updateOfferVariantDesc);
+const offer4x4PawnCenterCb = document.getElementById('offer-4x4-pawn-center');
+if (offer4x4PawnCenterCb) offer4x4PawnCenterCb.addEventListener('change', updateOfferVariantDesc);
 
 function handleTournamentConfigEdit() {
     userEditedTournamentConfig = true;
@@ -2761,7 +2775,7 @@ function getTutorialSteps() {
                 <div class="tutorial-grid-3">
                     <div class="tutorial-option-card">
                         <strong class="option-heading">👁️ Live Games &amp; Spectating</strong>
-                        Rejoin your active match anytime, or click <strong>👁️ Watch</strong> to spectate read-only — moves, draw &amp; resign stay locked, and hidden <strong>Secret Chess</strong> / <strong>Fog of War</strong> info stays masked.
+                        Rejoin your active match anytime, or click <strong>👁️ Watch</strong> to spectate read-only — moves, draw &amp; resign stay locked; unrevealed <strong>Secret Chess</strong> roles stay masked, and <strong>Fog of War</strong> masks non-visible squares from active players.
                     </div>
                     <div class="tutorial-option-card">
                         <strong class="option-heading">♟️ Board Controls (game.html)</strong>
@@ -3097,18 +3111,29 @@ window.toggleGeneralInfo = () => {
     setGeneralInfoCollapsed(!isCollapsed);
 };
 
-window.scrollToGeneralInfo = (variantKey) => {
+window.scrollToGeneralInfo = (targetKey) => {
     const section = document.getElementById('general-info-card');
     if (!section) return;
     setGeneralInfoCollapsed(false);
 
-    const variantCard = variantKey ? document.getElementById(`variant-info-${variantKey}`) : null;
-    if (variantCard) {
-        variantCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        variantCard.classList.remove('variant-card-highlight');
-        void variantCard.offsetWidth;
-        variantCard.classList.add('variant-card-highlight');
-        setTimeout(() => variantCard.classList.remove('variant-card-highlight'), 1800);
+    const aliasMap = {
+        '6x6_same_bishop': '6x6',
+        '4x4_pawn_center': '4x4'
+    };
+    const resolvedKey = targetKey ? (aliasMap[targetKey] || targetKey) : '';
+    const targetEl = resolvedKey
+        ? (document.getElementById(`variant-info-${resolvedKey}`) || document.getElementById(resolvedKey))
+        : null;
+
+    if (targetEl) {
+        const isSectionHead = targetEl.classList.contains('general-info-subhead');
+        targetEl.scrollIntoView({ behavior: 'smooth', block: isSectionHead ? 'start' : 'center' });
+        if (!isSectionHead) {
+            targetEl.classList.remove('variant-card-highlight');
+            void targetEl.offsetWidth;
+            targetEl.classList.add('variant-card-highlight');
+            setTimeout(() => targetEl.classList.remove('variant-card-highlight'), 1800);
+        }
     } else {
         section.scrollIntoView({ behavior: 'smooth', block: 'start' });
         section.classList.remove('tutorial-pulse-focus');
