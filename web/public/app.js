@@ -1499,7 +1499,7 @@ if (startForm) {
                 showMessage(data.message, 'success');
                 await updateStatus();
                 if (!isUpdating && typeof advanceTutorialFromKey === 'function') {
-                    advanceTutorialFromKey('modes_and_start', 'create_offers', '🎉 Tournament started! Moving to Step 5...', 700);
+                    advanceTutorialFromKey('modes_and_start', 'offers', '🎉 Tournament started! Moving to Step 5...', 700);
                 }
             } else {
                 showMessage(data.error, 'error');
@@ -1732,7 +1732,7 @@ createOfferForm.addEventListener('submit', async (e) => {
             } else if (!data.gameStarted) {
                 showMessage('Offer posted! Waiting for opponent...', 'success');
                 if (typeof advanceTutorialFromKey === 'function') {
-                    advanceTutorialFromKey('create_offers', 'open_offers', '📢 Offer posted! Moving to Step 6 (Open Offers)...', 700);
+                    advanceTutorialFromKey('offers', 'board_and_spectate', '📢 Offer posted! Moving to Step 6 (Board & Spectating)...', 700);
                 }
             } else {
                 showMessage('Offer created', 'success');
@@ -2707,11 +2707,11 @@ function getTutorialSteps() {
             isComplete: isRunning
         },
         {
-            key: 'create_offers',
-            title: 'Create Custom Game Offers & Stack Variants',
-            spotlightIds: ['create-offer-card'],
+            key: 'offers',
+            title: 'Make or Take Game Offers (Variants, Priority & Lobbies)',
+            spotlightIds: ['create-offer-card', 'open-offers-card'],
             wideTopCoach: true,
-            focusSelectors: ['#offer-time-control', '#create-offer-form button[type="submit"]'],
+            focusSelectors: acceptableOffers.length > 0 ? ['#create-offer-form button[type="submit"]', '#open-offers .btn-success'] : ['#offer-time-control', '#create-offer-form button[type="submit"]'],
             bodyHtml: `
                 <div class="tutorial-grid-3">
                     <div class="tutorial-option-card">
@@ -2726,44 +2726,22 @@ function getTutorialSteps() {
                         <strong class="option-heading">⚙️ Variant Settings</strong>
                         <strong>Freestyle</strong> <code>Pos ID (0–959)</code>, <strong>Kung Fu</strong> <code>Cooldown (1–60s)</code>, <strong>Secret Chess</strong> (set <strong>at least 1</strong> Secret Queen, King, or Queen Elizabeth!), plus <strong>Crazyhouse</strong>, <strong>KOTH</strong>, <strong>Atomic</strong> &amp; <strong>Fog of War</strong>. Live rule preview appears below.
                     </div>
-                </div>
-            `,
-            status: (() => {
-                if (myPostedOffer) return { text: '✅ Your offer is posted! Click Next Step → to inspect Open Offers & Lobbies.', cls: 'status-ready' };
-                if (latestActiveGamesCount > 0) return { text: `✅ ${latestActiveGamesCount} active game${latestActiveGamesCount === 1 ? '' : 's'} running — click Next Step → for Open Offers & Lobbies.`, cls: 'status-ready' };
-                return { text: '💡 Configure a custom match and click Post Offer (or click Next Step → to explore Open Offers).', cls: 'status-waiting' };
-            })(),
-            nextLabel: 'Next: Open Offers & Lobbies →',
-            nextDisabled: false,
-            isComplete: Boolean(myPostedOffer) || latestActiveGamesCount > 0
-        },
-        {
-            key: 'open_offers',
-            title: 'Open Offers, 10s Human Priority & 3P/4P Lobbies',
-            spotlightIds: ['open-offers-card', 'create-offer-card'],
-            wideTopCoach: true,
-            focusSelectors: acceptableOffers.length > 0 ? ['#open-offers .btn-success'] : ['#create-offer-form button[type="submit"]'],
-            bodyHtml: `
-                <div class="tutorial-dual-options">
                     <div class="tutorial-option-card">
-                        <strong class="option-heading">📢 10s Human Priority &amp; 1v1 Offers</strong>
-                        Humans get a <strong>10-second priority head start</strong> on new offers before AI bots can accept! Click <strong>Accept as &lt;Name&gt;</strong> on any 2P offer to jump straight onto the board.
-                    </div>
-                    <div class="tutorial-option-card">
-                        <strong class="option-heading">👥 3-Player (3/3) &amp; 4-Player (4/4) Lobbies</strong>
-                        Multi-player offers show a live lobby roster (<code>1/3</code>, <code>2/4</code>...) as humans &amp; bots join, automatically launching everyone's board once full. Posting a new 1v1 offer replaces your old one.
+                        <strong class="option-heading">📢 Take an Offer (Right Card)</strong>
+                        Click <strong>Accept as &lt;Name&gt;</strong> on any open offer — humans get a <strong>10-second head start</strong> before bots can accept. <code>3P</code>/<code>4P</code> offers fill a live lobby (<code>3/3</code>, <code>4/4</code>) and launch everyone's board once full.
                     </div>
                 </div>
             `,
             status: (() => {
-                if (myPostedOffer) return { text: '⏳ Your offer is live! Waiting for opponent(s) to join (or click Next Step → for board controls).', cls: 'status-ready' };
-                if (acceptableOffers.length > 0) return { text: `✅ ${acceptableOffers.length} open offer${acceptableOffers.length === 1 ? '' : 's'} ready to accept on the right!`, cls: 'status-ready' };
-                if (isRunning) return { text: '💡 Post an offer on the left or wait a moment for bot offers to appear on the right.', cls: 'status-waiting' };
-                return { text: '👉 Start the tournament first to unlock Open Offers.', cls: 'status-waiting' };
+                if (myPostedOffer) return { text: '⏳ Your offer is posted! Waiting for opponent(s) — or accept another offer on the right.', cls: 'status-ready' };
+                if (acceptableOffers.length > 0) return { text: `✅ ${acceptableOffers.length} open offer${acceptableOffers.length === 1 ? '' : 's'} ready to accept on the right, or post your own on the left!`, cls: 'status-ready' };
+                if (latestActiveGamesCount > 0) return { text: `✅ ${latestActiveGamesCount} active game${latestActiveGamesCount === 1 ? '' : 's'} running — click Next Step →.`, cls: 'status-ready' };
+                if (isRunning) return { text: '💡 Post an offer on the left, or wait a moment for bot offers to appear on the right.', cls: 'status-waiting' };
+                return { text: '👉 Start the tournament first to unlock offers.', cls: 'status-waiting' };
             })(),
             nextLabel: 'Next: Board & Spectating →',
             nextDisabled: false,
-            isComplete: isRunning && (latestActiveGamesCount > 0 || offers.length > 0)
+            isComplete: isRunning && (Boolean(myPostedOffer) || latestActiveGamesCount > 0 || offers.length > 0)
         },
         {
             key: 'board_and_spectate',
@@ -2842,9 +2820,9 @@ function renderTutorialHelperRow() {
     const currentKey = getCurrentTutorialStepKey();
     if (currentKey === 'overview_bar' || currentKey === 'register_self') {
         if (latestStatusData && latestStatusData.isRunning) {
-            const openIdx = findTutorialStepIndex('open_offers');
+            const openIdx = findTutorialStepIndex('offers');
             if (openIdx >= 0) {
-                buttons.push(`<button type="button" class="tutorial-helper-link" onclick="goToTutorialStep(${openIdx})">Jump to Step ${openIdx + 1} (Open Offers) →</button>`);
+                buttons.push(`<button type="button" class="tutorial-helper-link" onclick="goToTutorialStep(${openIdx})">Jump to Step ${openIdx + 1} (Offers) →</button>`);
             }
         } else if (isHumanRegistered() && currentPlayers.length >= 2) {
             const startIdx = findTutorialStepIndex('modes_and_start');
