@@ -922,10 +922,27 @@ async function updateStatus() {
             }).join(''));
         }
 
-        // Store players for dropdown updates
+        function renderRegisteredRoster(players) {
+    const playersListEl = document.getElementById('players-list');
+    if (!playersListEl) return;
+    if (!Array.isArray(players) || players.length === 0) {
+        setHTML(playersListEl, '');
+        return;
+    }
+    const chipsHtml = players.map(p => {
+        const isMe = Boolean(p.name && myPlayerName && p.name.toLowerCase() === myPlayerName.toLowerCase());
+        const icon = p.isComputer ? '🤖' : '👤';
+        const eloText = p.elo !== undefined && p.elo !== null ? Math.round(p.elo) : '';
+        return `<div class="roster-chip${isMe ? ' is-me' : ''}"><span class="roster-chip-name">${icon} ${escapeHtml(p.name)}${isMe ? ' (You)' : ''}</span>${eloText !== '' ? `<span class="roster-chip-elo">${eloText}</span>` : ''}</div>`;
+    }).join('');
+    setHTML(playersListEl, `<div class="registered-roster"><div class="registered-roster-title">Registered Roster (${players.length})</div><div class="registered-roster-grid">${chipsHtml}</div></div>`);
+}
+
+// Store players for dropdown updates
         console.log('[updateStatus] Players from server:', data.players.length, data.players.map(p => p.name));
         currentPlayers = data.players;
         latestStatusData = data;
+        renderRegisteredRoster(data.players);
         updatePlayerDropdowns(data.players);
 
         // Update active games list
@@ -2713,7 +2730,7 @@ function getTutorialSteps() {
             wideTopCoach: true,
             focusSelectors: acceptableOffers.length > 0 ? ['#create-offer-form button[type="submit"]', '#open-offers .btn-success'] : ['#offer-time-control', '#create-offer-form button[type="submit"]'],
             bodyHtml: `
-                <div class="tutorial-grid-3">
+                <div class="tutorial-dual-options">
                     <div class="tutorial-option-card">
                         <strong class="option-heading">⏱️ Clocks &amp; Targets</strong>
                         Choose <code>1m–90m</code>, multi-stage <strong>Classical</strong> or <strong>USCF</strong>, and per-move <strong>Increment (sec)</strong> (<code>30m+</code> enables move confirmation). Use <strong>Target Players</strong> (<code>Any</code> or <code>Cmd/Ctrl</code>-click rivals).

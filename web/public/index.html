@@ -5,13 +5,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Chess TAT 2</title>
-    <link rel="stylesheet" href="style.css?v=16">
+    <link rel="stylesheet" href="style.css?v=18">
 </head>
 
 <body>
     <div class="container">
         <!-- Top Bar for Actions -->
-        <div id="top-bar-card" class="top-bar card" style="display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 2rem; padding: 1rem 1.5rem;">
+        <div id="top-bar-card" class="top-bar card" style="display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 1rem; padding: 0.85rem 1.25rem;">
             <button id="theme-toggle-btn" class="btn" style="background: var(--text); color: var(--bg); font-size: 1rem;">🌓 Theme</button>
             <button id="reset-btn" class="btn btn-danger">Reset Tournament</button>
             <button id="clear-scores-btn" class="btn btn-warning">Clear Scores</button>
@@ -57,12 +57,14 @@
             </div>
         </div>
 
-        <header>
-            <h1>♟️ Chess TAT 2 <span class="beta-badge">BETA</span></h1>
-            <img src="assets/lion.png" class="logo" alt="Lion logo" />
-            <div class="header-actions" style="display: flex; flex-direction: column; align-items: center; gap: 10px;">
+        <header class="hero-header card">
+            <div class="hero-brand">
+                <img src="assets/lion.png" class="logo" alt="Lion logo" />
+                <h1>♟️ Chess TAT 2 <span class="beta-badge">BETA</span></h1>
+            </div>
+            <div class="header-actions">
                 <div id="tournament-status" class="status-badge">Not Started</div>
-                <div id="timer" class="timer" style="margin-top: 0;"></div>
+                <div id="timer" class="timer"></div>
             </div>
         </header>
 
@@ -166,106 +168,204 @@
         </div>
 
         <div class="grid">
-            <!-- Player Registration Section -->
-            <section id="register-card" class="card">
-                <h2>Register Player</h2>
-                <form id="register-form">
-                    <input type="text" id="player-name" placeholder="Player Name" required>
-                    <div class="computer-player-row">
-                        <label class="computer-player-label">
-                            <input type="checkbox" id="is-computer">
-                            Computer Player
-                        </label>
-                        <select id="computer-level" disabled>
-                            <!-- Populated by JS -->
-                        </select>
-                    </div>
-                    <button type="submit" class="btn">Register</button>
-                    <button type="button" id="default-register-btn" class="btn">Default Register</button>
-                </form>
-                <div id="register-feedback" class="inline-feedback" role="alert" aria-live="polite"></div>
-                <div id="players-list"></div>
-            </section>
+            <!-- Hidden dropdowns needed by app.js -->
+            <select id="game-player1" style="display:none;">
+                <option value="">Select Player 1 (White)</option>
+            </select>
+            <select id="game-player2" style="display:none;">
+                <option value="">Select Player 2 (Black)</option>
+            </select>
 
-            <section id="start-card" class="card">
-                <h2>Start Tournament</h2>
-                <form id="start-form">
-                    <div class="offer-form">
-                        <div style="display: flex; align-items: center; gap: 10px; width: 100%;">
-                            <select id="tournament-mode" style="flex: 1;">
-                                <option value="legacy">Legacy (Global Timer)</option>
-                                <option value="survival" selected>Survival (Last Man Standing)</option>
-                            </select>
-                            <div style="display: flex; align-items: center; gap: 3px;">
-                                <input type="number" id="duration-hours" placeholder="Hours" min="0" max="24" value="0"
-                                    style="width: 70px;">
-                                <span style="font-size: 0.85em; color: var(--text-color); opacity: 0.8;">h</span>
-                            </div>
-                            <div style="display: flex; align-items: center; gap: 3px;">
-                                <input type="number" id="duration-minutes" placeholder="30" min="0" max="59" value="30"
-                                    required style="width: 70px;">
-                                <span style="font-size: 0.85em; color: var(--text-color); opacity: 0.8;">m</span>
-                            </div>
-                        </div>
-
-                        <div style="margin-top: 10px; border: 1px solid var(--border-color); padding: 10px; border-radius: 5px;">
-                            <label style="font-weight: bold; display: block; margin-bottom: 5px;">
-                                <input type="checkbox" id="allow-variants" checked style="width: auto; margin-right: 5px;">
-                                Allow Variants
+            <!-- Left Column: Register, Live Standings, Create Offer -->
+            <div class="dashboard-col dashboard-col-left">
+                <!-- Player Registration Section -->
+                <section id="register-card" class="card">
+                    <h2>Register Player</h2>
+                    <form id="register-form">
+                        <input type="text" id="player-name" placeholder="Player Name" required>
+                        <div class="computer-player-row">
+                            <label class="computer-player-label">
+                                <input type="checkbox" id="is-computer">
+                                Computer Player
                             </label>
-                            
-                            <div id="variant-selection" class="variant-panel-layout">
-                                <div>
-                                    <label style="font-weight: bold; display: block; margin-bottom: 5px;">Board Geometry:</label>
-                                    <div style="display: flex; flex-direction: column; gap: 5px;">
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>4-Player (Cross)</span> <input type="checkbox" name="start-geometry" value="4player" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4player')" title="Read 4-Player rules">ℹ️</button></div>
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>3-Player Hex</span> <input type="checkbox" name="start-geometry" value="3player_hex" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('3player_hex')" title="Read 3-Player Hex rules">ℹ️</button></div>
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>2-Player Hex</span> <input type="checkbox" name="start-geometry" value="2player_hex" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('2player_hex')" title="Read 2-Player Hex rules">ℹ️</button></div>
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>6x6 Board</span> <input type="checkbox" name="start-geometry" value="6x6" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('6x6')" title="Read 6x6 Board rules">ℹ️</button></div>
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>6x6 (Same Bishops)</span> <input type="checkbox" name="start-geometry" value="6x6_same_bishop" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('6x6')" title="Read 6x6 Board rules">ℹ️</button></div>
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>4x4 Board</span> <input type="checkbox" name="start-geometry" value="4x4" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4x4')" title="Read 4x4 Board rules">ℹ️</button></div>
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>4x4 (Pawn Center)</span> <input type="checkbox" name="start-geometry" value="4x4_pawn_center" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4x4')" title="Read 4x4 Board rules">ℹ️</button></div>
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <label style="font-weight: bold; display: block; margin-bottom: 5px;">Normal Variants:</label>
-                                    <div style="display: flex; flex-direction: column; gap: 5px;">
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Freestyle</span> <input type="checkbox" name="start-variants" value="freestyle" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('freestyle')" title="Read Freestyle rules">ℹ️</button></div>
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Kung Fu</span> <input type="checkbox" name="start-variants" value="kungfu" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('kungfu')" title="Read Kung Fu rules">ℹ️</button></div>
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Crazyhouse</span> <input type="checkbox" name="start-variants" value="crazyhouse" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('crazyhouse')" title="Read Crazyhouse rules">ℹ️</button></div>
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>King of the Hill</span> <input type="checkbox" name="start-variants" value="kingofthehill" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('kingofthehill')" title="Read King of the Hill rules">ℹ️</button></div>
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Atomic</span> <input type="checkbox" name="start-variants" value="atomic" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('atomic')" title="Read Atomic rules">ℹ️</button></div>
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Secret Chess</span> <input type="checkbox" name="start-variants" value="secret" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('secret')" title="Read Secret Chess rules">ℹ️</button></div>
-                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Fog of War</span> <input type="checkbox" name="start-variants" value="fogofwar" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('fogofwar')" title="Read Fog of War rules">ℹ️</button></div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="variant-selection-footer">
-                                <button type="button" class="variant-guide-link" onclick="scrollToGeneralInfo()">ℹ️ View all variant descriptions ↓</button>
-                            </div>
+                            <select id="computer-level" disabled>
+                                <!-- Populated by JS -->
+                            </select>
                         </div>
-                    </div>
-                    
-                    <button type="submit" class="btn btn-success" style="margin-top: 15px; width: 100%;">Start Tournament</button>
-                </form>
-                <div id="extend-time-controls" class="extend-time-controls" style="display: none;">
-                    <span class="extend-time-label">Add Time (keeps players &amp; scores):</span>
-                    <div class="extend-time-buttons">
-                        <button type="button" class="btn extend-time-btn" data-extend-minutes="5">+5m</button>
-                        <button type="button" class="btn extend-time-btn" data-extend-minutes="15">+15m</button>
-                        <button type="button" class="btn extend-time-btn" data-extend-minutes="30">+30m</button>
-                    </div>
-                </div>
-            </section>
+                        <button type="submit" class="btn">Register</button>
+                        <button type="button" id="default-register-btn" class="btn">Default Register</button>
+                    </form>
+                    <div id="register-feedback" class="inline-feedback" role="alert" aria-live="polite"></div>
+                    <div id="players-list"></div>
+                </section>
 
-            <!-- Live Standings & Permanent All-Time Leaderboard Row -->
-            <div class="standings-row">
+                <!-- Live Tournament Standings -->
                 <section id="standings-card" class="card live-standings-card">
                     <h2>⏱️ Live Tournament Standings</h2>
                     <div id="leaderboard"></div>
                 </section>
 
+                <!-- Create Game Offer Section -->
+                <section id="create-offer-card" class="card">
+                    <h2>Create Game Offer</h2>
+                    <form id="create-offer-form">
+                        <div class="offer-form">
+                            <div style="display: flex; gap: 10px; align-items: center;">
+                                <select id="offer-time-control" required style="flex: 1;">
+                                    <option value="1">1 Minute</option>
+                                    <option value="2">2 Minutes</option>
+                                    <option value="3">3 Minutes</option>
+                                    <option value="5">5 Minutes</option>
+                                    <option value="10" selected>10 Minutes</option>
+                                    <option value="15">15 Minutes</option>
+                                    <option value="30">30 Minutes</option>
+                                    <option value="45">45 Minutes</option>
+                                    <option value="60">60 Minutes (G/60)</option>
+                                    <option value="90">90 Minutes (G/90)</option>
+                                    <option value="classical">Classical (120/40, 60/20, 15+30)</option>
+                                    <option value="uscf">USCF (90/40, 30+30)</option>
+                                </select>
+                                <div style="display: flex; align-items: center; gap: 3px;">
+                                    <input type="number" id="offer-increment" placeholder="Increment" min="0" value="0"
+                                        style="width: 80px;">
+                                    <span style="font-size: 0.85em; color: var(--text); opacity: 0.8;">sec</span>
+                                </div>
+                            </div>
+
+                            <div style="margin-top: 10px; border: 1px solid var(--border-color); padding: 10px; border-radius: 5px; display: flex; flex-wrap: wrap; gap: 20px;">
+                                <div style="flex: 1; min-width: 200px;">
+                                    <label style="font-weight: bold; display: block; margin-bottom: 5px;">Board Geometry:</label>
+                                    <div id="offer-geometry" style="display: flex; flex-direction: column; gap: 5px;">
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Standard 8x8</span> <input type="radio" name="geometry" value="standard" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('standard')" title="Read Standard 8×8 rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>4-Player (Cross)</span> <input type="radio" name="geometry" value="4player"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4player')" title="Read 4-Player (Cross) rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>3-Player Hex</span> <input type="radio" name="geometry" value="3player_hex"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('3player_hex')" title="Read 3-Player Hex rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>2-Player Hex</span> <input type="radio" name="geometry" value="2player_hex"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('2player_hex')" title="Read 2-Player Hex rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>6x6 Board</span> <input type="radio" name="geometry" value="6x6"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('6x6')" title="Read 6×6 Board rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>4x4 Board</span> <input type="radio" name="geometry" value="4x4"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4x4')" title="Read 4×4 Board rules">ℹ️</button></div>
+                                    </div>
+                                    <!-- Geometry specific options -->
+                                    <div id="geom-options-6x6" style="display:none; margin-top: 10px;">
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Same color bishops</span> <input type="checkbox" id="offer-6x6-same-bishop"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('6x6_same_bishop')" title="Read 6×6 Same Bishops rules">ℹ️</button></div>
+                                    </div>
+                                    <div id="geom-options-4x4" style="display:none; margin-top: 10px;">
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Fill center with pawns</span> <input type="checkbox" id="offer-4x4-pawn-center"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4x4_pawn_center')" title="Read 4×4 Pawn Center rules">ℹ️</button></div>
+                                    </div>
+                                </div>
+
+                                <div style="flex: 1; min-width: 200px;">
+                                    <label style="font-weight: bold; display: block; margin-bottom: 5px;">Normal Variants:</label>
+                                    <div id="offer-normal-variants" style="display: flex; flex-direction: column; gap: 5px;">
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Freestyle (Chess 960)</span> <input type="checkbox" name="variants" value="freestyle"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('freestyle')" title="Read Freestyle rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Kung Fu</span> <input type="checkbox" name="variants" value="kungfu"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('kungfu')" title="Read Kung Fu rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Crazyhouse</span> <input type="checkbox" name="variants" value="crazyhouse"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('crazyhouse')" title="Read Crazyhouse rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>King of the Hill</span> <input type="checkbox" name="variants" value="kingofthehill"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('kingofthehill')" title="Read King of the Hill rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Atomic</span> <input type="checkbox" name="variants" value="atomic"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('atomic')" title="Read Atomic rules">ℹ️</button></div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Secret Chess</span> <input type="checkbox" id="offer-secret-checkbox" name="variants" value="secret"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('secret')" title="Read Secret Chess rules">ℹ️</button></div>
+                                        <div id="offer-secret-options" style="display: none; flex-direction: column; gap: 5px; margin-left: 10px; margin-top: 2px;">
+                                            <label style="display: flex; justify-content: space-between; align-items: center;"><span style="font-size: 0.9em; color: var(--text-muted);">Secret Queens</span><select id="offer-secret-queens" style="width: 50px; padding: 2px;"><option value="0" selected>0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select></label>
+                                            <label style="display: flex; justify-content: space-between; align-items: center;"><span style="font-size: 0.9em; color: var(--text-muted);">Secret Kings</span><select id="offer-secret-kings" style="width: 50px; padding: 2px;"><option value="0" selected>0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select></label>
+                                            <label style="display: flex; justify-content: space-between; align-items: center;"><span style="font-size: 0.9em; color: var(--text-muted);">Queen Elizabeth Kings</span><select id="offer-secret-elizabeths" style="width: 50px; padding: 2px;"><option value="0" selected>0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select></label>
+                                        </div>
+                                        <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Fog of War</span> <input type="checkbox" name="variants" value="fogofwar"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('fogofwar')" title="Read Fog of War rules">ℹ️</button></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="offer-conditional-inputs">
+                                <input type="text" id="offer-start-pos" placeholder="Pos ID (0-959) or Random"
+                                    style="display:none; width: auto;">
+                                <input type="number" id="offer-cooldown" placeholder="Cooldown (sec)" min="1" max="60"
+                                    value="10" style="display:none; width: 120px;">
+                            </div>
+                        </div>
+                        <div id="offer-variant-desc" class="offer-variant-desc" aria-live="polite"></div>
+                        <div style="margin-top: 8px;">
+                            <label for="offer-targets" style="display: block; margin-bottom: 4px;">Target Players (Hold
+                                Cmd/Ctrl to select multiple):</label>
+                            <select id="offer-targets" multiple style="width: 100%; height: 74px;">
+                                <option value="Any" selected>Any / Open to All</option>
+                            </select>
+                        </div>
+                        <button type="submit" class="btn btn-primary" style="margin-top: 8px;">Post Offer</button>
+                    </form>
+                </section>
+            </div>
+
+            <!-- Right Column: Start Tournament, All-Time Leaderboard, Open Offers, Active Games -->
+            <div class="dashboard-col dashboard-col-right">
+                <section id="start-card" class="card">
+                    <h2>Start Tournament</h2>
+                    <form id="start-form">
+                        <div class="offer-form">
+                            <div style="display: flex; align-items: center; gap: 10px; width: 100%;">
+                                <select id="tournament-mode" style="flex: 1;">
+                                    <option value="legacy">Legacy (Global Timer)</option>
+                                    <option value="survival" selected>Survival (Last Man Standing)</option>
+                                </select>
+                                <div style="display: flex; align-items: center; gap: 3px;">
+                                    <input type="number" id="duration-hours" placeholder="Hours" min="0" max="24" value="0"
+                                        style="width: 70px;">
+                                    <span style="font-size: 0.85em; color: var(--text-color); opacity: 0.8;">h</span>
+                                </div>
+                                <div style="display: flex; align-items: center; gap: 3px;">
+                                    <input type="number" id="duration-minutes" placeholder="30" min="0" max="59" value="30"
+                                        required style="width: 70px;">
+                                    <span style="font-size: 0.85em; color: var(--text-color); opacity: 0.8;">m</span>
+                                </div>
+                            </div>
+
+                            <div style="margin-top: 10px; border: 1px solid var(--border-color); padding: 10px; border-radius: 5px;">
+                                <label style="font-weight: bold; display: block; margin-bottom: 5px;">
+                                    <input type="checkbox" id="allow-variants" checked style="width: auto; margin-right: 5px;">
+                                    Allow Variants
+                                </label>
+                                
+                                <div id="variant-selection" class="variant-panel-layout">
+                                    <div>
+                                        <label style="font-weight: bold; display: block; margin-bottom: 5px;">Board Geometry:</label>
+                                        <div style="display: flex; flex-direction: column; gap: 5px;">
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>4-Player (Cross)</span> <input type="checkbox" name="start-geometry" value="4player" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4player')" title="Read 4-Player rules">ℹ️</button></div>
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>3-Player Hex</span> <input type="checkbox" name="start-geometry" value="3player_hex" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('3player_hex')" title="Read 3-Player Hex rules">ℹ️</button></div>
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>2-Player Hex</span> <input type="checkbox" name="start-geometry" value="2player_hex" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('2player_hex')" title="Read 2-Player Hex rules">ℹ️</button></div>
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>6x6 Board</span> <input type="checkbox" name="start-geometry" value="6x6" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('6x6')" title="Read 6x6 Board rules">ℹ️</button></div>
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>6x6 (Same Bishops)</span> <input type="checkbox" name="start-geometry" value="6x6_same_bishop" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('6x6')" title="Read 6x6 Board rules">ℹ️</button></div>
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>4x4 Board</span> <input type="checkbox" name="start-geometry" value="4x4" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4x4')" title="Read 4x4 Board rules">ℹ️</button></div>
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>4x4 (Pawn Center)</span> <input type="checkbox" name="start-geometry" value="4x4_pawn_center" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4x4')" title="Read 4x4 Board rules">ℹ️</button></div>
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <label style="font-weight: bold; display: block; margin-bottom: 5px;">Normal Variants:</label>
+                                        <div style="display: flex; flex-direction: column; gap: 5px;">
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Freestyle</span> <input type="checkbox" name="start-variants" value="freestyle" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('freestyle')" title="Read Freestyle rules">ℹ️</button></div>
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Kung Fu</span> <input type="checkbox" name="start-variants" value="kungfu" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('kungfu')" title="Read Kung Fu rules">ℹ️</button></div>
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Crazyhouse</span> <input type="checkbox" name="start-variants" value="crazyhouse" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('crazyhouse')" title="Read Crazyhouse rules">ℹ️</button></div>
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>King of the Hill</span> <input type="checkbox" name="start-variants" value="kingofthehill" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('kingofthehill')" title="Read King of the Hill rules">ℹ️</button></div>
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Atomic</span> <input type="checkbox" name="start-variants" value="atomic" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('atomic')" title="Read Atomic rules">ℹ️</button></div>
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Secret Chess</span> <input type="checkbox" name="start-variants" value="secret" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('secret')" title="Read Secret Chess rules">ℹ️</button></div>
+                                            <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;"><span>Fog of War</span> <input type="checkbox" name="start-variants" value="fogofwar" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('fogofwar')" title="Read Fog of War rules">ℹ️</button></div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="variant-selection-footer">
+                                    <button type="button" class="variant-guide-link" onclick="scrollToGeneralInfo()">ℹ️ View all variant descriptions ↓</button>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <button type="submit" class="btn btn-success" style="margin-top: 12px; width: 100%;">Start Tournament</button>
+                    </form>
+                    <div id="extend-time-controls" class="extend-time-controls" style="display: none;">
+                        <span class="extend-time-label">Add Time (keeps players &amp; scores):</span>
+                        <div class="extend-time-buttons">
+                            <button type="button" class="btn extend-time-btn" data-extend-minutes="5">+5m</button>
+                            <button type="button" class="btn extend-time-btn" data-extend-minutes="15">+15m</button>
+                            <button type="button" class="btn extend-time-btn" data-extend-minutes="30">+30m</button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Permanent All-Time Leaderboard -->
                 <section id="alltime-leaderboard-card" class="card alltime-leaderboard-card">
                     <div class="alltime-header">
                         <h2>👑 All-Time Leaderboard <span class="shared-badge">TAT + TAT 2</span></h2>
@@ -282,115 +382,19 @@
                         <p class="empty-state">Loading permanent leaderboard...</p>
                     </div>
                 </section>
+
+                <!-- Open Offers Section -->
+                <section id="open-offers-card" class="card">
+                    <h2>📢 Open Offers</h2>
+                    <div id="open-offers"></div>
+                </section>
+
+                <!-- Games in Progress Section -->
+                <section id="active-games-card" class="card">
+                    <h2>♟️ Games in Progress</h2>
+                    <div id="active-games"></div>
+                </section>
             </div>
-
-            <!-- Start Game Section -->
-            <!-- Start Game Section (Disabled) -->
-            <!-- Hidden dropdowns needed by app.js -->
-            <select id="game-player1" style="display:none;">
-                <option value="">Select Player 1 (White)</option>
-            </select>
-            <select id="game-player2" style="display:none;">
-                <option value="">Select Player 2 (Black)</option>
-            </select>
-            <!-- Start Direct Game Section Removed -->
-
-            <!-- Create Game Offer Section -->
-            <section id="create-offer-card" class="card">
-                <h2>Create Game Offer</h2>
-                <form id="create-offer-form">
-                    <div class="offer-form">
-                        <div style="display: flex; gap: 10px; align-items: center;">
-                            <select id="offer-time-control" required style="flex: 1;">
-                                <option value="1">1 Minute</option>
-                                <option value="2">2 Minutes</option>
-                                <option value="3">3 Minutes</option>
-                                <option value="5">5 Minutes</option>
-                                <option value="10" selected>10 Minutes</option>
-                                <option value="15">15 Minutes</option>
-                                <option value="30">30 Minutes</option>
-                                <option value="45">45 Minutes</option>
-                                <option value="60">60 Minutes (G/60)</option>
-                                <option value="90">90 Minutes (G/90)</option>
-                                <option value="classical">Classical (120/40, 60/20, 15+30)</option>
-                                <option value="uscf">USCF (90/40, 30+30)</option>
-                            </select>
-                            <div style="display: flex; align-items: center; gap: 3px;">
-                                <input type="number" id="offer-increment" placeholder="Increment" min="0" value="0"
-                                    style="width: 80px;">
-                                <span style="font-size: 0.85em; color: var(--text); opacity: 0.8;">sec</span>
-                            </div>
-                        </div>
-
-                        <div style="margin-top: 10px; border: 1px solid var(--border-color); padding: 10px; border-radius: 5px; display: flex; flex-wrap: wrap; gap: 20px;">
-                            <div style="flex: 1; min-width: 200px;">
-                                <label style="font-weight: bold; display: block; margin-bottom: 5px;">Board Geometry:</label>
-                                <div id="offer-geometry" style="display: flex; flex-direction: column; gap: 5px;">
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Standard 8x8</span> <input type="radio" name="geometry" value="standard" checked></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('standard')" title="Read Standard 8×8 rules">ℹ️</button></div>
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>4-Player (Cross)</span> <input type="radio" name="geometry" value="4player"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4player')" title="Read 4-Player (Cross) rules">ℹ️</button></div>
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>3-Player Hex</span> <input type="radio" name="geometry" value="3player_hex"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('3player_hex')" title="Read 3-Player Hex rules">ℹ️</button></div>
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>2-Player Hex</span> <input type="radio" name="geometry" value="2player_hex"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('2player_hex')" title="Read 2-Player Hex rules">ℹ️</button></div>
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>6x6 Board</span> <input type="radio" name="geometry" value="6x6"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('6x6')" title="Read 6×6 Board rules">ℹ️</button></div>
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>4x4 Board</span> <input type="radio" name="geometry" value="4x4"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4x4')" title="Read 4×4 Board rules">ℹ️</button></div>
-                                </div>
-                                <!-- Geometry specific options -->
-                                <div id="geom-options-6x6" style="display:none; margin-top: 10px;">
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Same color bishops</span> <input type="checkbox" id="offer-6x6-same-bishop"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('6x6_same_bishop')" title="Read 6×6 Same Bishops rules">ℹ️</button></div>
-                                </div>
-                                <div id="geom-options-4x4" style="display:none; margin-top: 10px;">
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Fill center with pawns</span> <input type="checkbox" id="offer-4x4-pawn-center"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('4x4_pawn_center')" title="Read 4×4 Pawn Center rules">ℹ️</button></div>
-                                </div>
-                            </div>
-
-                            <div style="flex: 1; min-width: 200px;">
-                                <label style="font-weight: bold; display: block; margin-bottom: 5px;">Normal Variants:</label>
-                                <div id="offer-normal-variants" style="display: flex; flex-direction: column; gap: 5px;">
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Freestyle (Chess 960)</span> <input type="checkbox" name="variants" value="freestyle"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('freestyle')" title="Read Freestyle rules">ℹ️</button></div>
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Kung Fu</span> <input type="checkbox" name="variants" value="kungfu"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('kungfu')" title="Read Kung Fu rules">ℹ️</button></div>
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Crazyhouse</span> <input type="checkbox" name="variants" value="crazyhouse"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('crazyhouse')" title="Read Crazyhouse rules">ℹ️</button></div>
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>King of the Hill</span> <input type="checkbox" name="variants" value="kingofthehill"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('kingofthehill')" title="Read King of the Hill rules">ℹ️</button></div>
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Atomic</span> <input type="checkbox" name="variants" value="atomic"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('atomic')" title="Read Atomic rules">ℹ️</button></div>
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Secret Chess</span> <input type="checkbox" id="offer-secret-checkbox" name="variants" value="secret"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('secret')" title="Read Secret Chess rules">ℹ️</button></div>
-                                    <div id="offer-secret-options" style="display: none; flex-direction: column; gap: 5px; margin-left: 10px; margin-top: 2px;">
-                                        <label style="display: flex; justify-content: space-between; align-items: center;"><span style="font-size: 0.9em; color: var(--text-muted);">Secret Queens</span><select id="offer-secret-queens" style="width: 50px; padding: 2px;"><option value="0" selected>0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center;"><span style="font-size: 0.9em; color: var(--text-muted);">Secret Kings</span><select id="offer-secret-kings" style="width: 50px; padding: 2px;"><option value="0" selected>0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select></label>
-                                        <label style="display: flex; justify-content: space-between; align-items: center;"><span style="font-size: 0.9em; color: var(--text-muted);">Queen Elizabeth Kings</span><select id="offer-secret-elizabeths" style="width: 50px; padding: 2px;"><option value="0" selected>0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select></label>
-                                    </div>
-                                    <div class="variant-row"><label style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; "><span>Fog of War</span> <input type="checkbox" name="variants" value="fogofwar"></label><button type="button" class="variant-info-chip" onclick="scrollToGeneralInfo('fogofwar')" title="Read Fog of War rules">ℹ️</button></div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div style="margin-top: 10px; display: flex; gap: 10px;">
-                            <input type="text" id="offer-start-pos" placeholder="Pos ID (0-959) or Random"
-                                style="display:none; width: auto;">
-                            <input type="number" id="offer-cooldown" placeholder="Cooldown (sec)" min="1" max="60"
-                                value="10" style="display:none; width: 120px;">
-                        </div>
-                    </div>
-                    <div id="offer-variant-desc" class="offer-variant-desc" aria-live="polite"></div>
-                    <div style="margin-top: 10px;">
-                        <label for="offer-targets" style="display: block; margin-bottom: 5px;">Target Players (Hold
-                            Cmd/Ctrl to select multiple):</label>
-                        <select id="offer-targets" multiple style="width: 100%; height: 100px;">
-                            <option value="Any" selected>Any / Open to All</option>
-                        </select>
-                    </div>
-                    <button type="submit" class="btn btn-primary" style="margin-top: 10px;">Post Offer</button>
-                </form>
-            </section>
-
-            <!-- Open Offers Section -->
-            <section id="open-offers-card" class="card">
-                <h2>📢 Open Offers</h2>
-                <div id="open-offers"></div>
-            </section>
-
-            <!-- Games in Progress Section -->
-            <section id="active-games-card" class="card">
-                <h2>♟️ Games in Progress</h2>
-                <div id="active-games"></div>
-            </section>
         </div>
 
         <!-- General Info & Chess Variants Section -->
@@ -635,9 +639,9 @@
         </div>
     </div>
 
-    <script src="hexRenderer.js?v=16"></script>
-    <script src="canvasRenderer.js?v=16"></script>
-    <script src="app.js?v=16"></script>
+    <script src="hexRenderer.js?v=18"></script>
+    <script src="canvasRenderer.js?v=18"></script>
+    <script src="app.js?v=18"></script>
     <script>
         function toggleReportMenu(e) {
             if (e) e.stopPropagation();

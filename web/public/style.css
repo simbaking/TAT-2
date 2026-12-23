@@ -54,7 +54,7 @@ body {
     color: var(--text);
     min-height: 100vh;
     min-height: 100svh;
-    padding: 2rem;
+    padding: 1.25rem 1.5rem;
     overscroll-behavior: none;
     overflow-anchor: none;
     transition: background 0.3s, color 0.3s;
@@ -81,8 +81,59 @@ body {
 
 header {
     text-align: center;
-    margin-bottom: 3rem;
+    margin-bottom: 1.25rem;
     position: relative;
+}
+
+.hero-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+    text-align: left;
+    margin-bottom: 1.25rem;
+    padding: 0.9rem 1.25rem;
+}
+
+.hero-header:hover {
+    transform: none;
+    background: var(--bg-card);
+}
+
+.hero-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    flex-wrap: wrap;
+}
+
+.hero-header .logo {
+    width: 54px;
+    height: 54px;
+    margin: 0;
+    padding: 6px;
+}
+
+.hero-header h1 {
+    font-size: 2.1rem;
+    margin-bottom: 0;
+}
+
+.hero-header .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.hero-header .timer {
+    margin-top: 0;
+    font-size: 1.6rem;
+}
+
+.hero-header .timer:empty {
+    display: none;
 }
 
 h1 {
@@ -122,28 +173,44 @@ h1 {
 
 .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-    gap: 1.5rem;
-    margin-bottom: 2rem;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.2fr);
+    gap: 1.25rem;
+    align-items: start;
+    margin-bottom: 1.5rem;
 }
 
-/* Responsive breakpoints for better layout */
-@media (min-width: 768px) {
-    .grid {
-        grid-template-columns: repeat(2, 1fr);
-    }
+.dashboard-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-width: 0;
 }
 
-@media (min-width: 1200px) {
+@media (max-width: 979px) {
     .grid {
-        grid-template-columns: repeat(3, 1fr);
+        display: flex;
+        flex-direction: column;
+        gap: 1.1rem;
+        margin-bottom: 1.5rem;
     }
+
+    .dashboard-col {
+        display: contents;
+    }
+
+    #register-card { order: 1; }
+    #start-card { order: 2; }
+    #standings-card { order: 3; }
+    #alltime-leaderboard-card { order: 4; }
+    #create-offer-card { order: 5; }
+    #open-offers-card { order: 6; }
+    #active-games-card { order: 7; }
 }
 
 .card {
     background: var(--bg-card);
     border-radius: var(--brutal-radius);
-    padding: 1.5rem;
+    padding: 1.2rem 1.35rem;
     border: var(--brutal-border);
     box-shadow: var(--brutal-shadow);
     transition: all 0.2s ease;
@@ -179,6 +246,18 @@ h1 {
         min-width: 0;
     }
 
+    .offer-form input[type="radio"],
+    .offer-form input[type="checkbox"] {
+        width: auto;
+        flex: 0 0 auto;
+        margin: 0;
+    }
+
+    .offer-form .variant-row > label {
+        gap: 0.45rem;
+        line-height: 1.25;
+    }
+
     /* Ensure offer increment input fits within card */
     .offer-form input#offer-increment {
         width: 100%;
@@ -192,8 +271,8 @@ h1 {
     }
 
     h2 {
-        font-size: 1.5rem;
-        margin-bottom: 1rem;
+        font-size: 1.35rem;
+        margin-bottom: 0.75rem;
         color: var(--text);
     }
 
@@ -294,20 +373,23 @@ h1 {
     #leaderboard {
         display: flex;
         flex-direction: column;
-        gap: 0.75rem;
+        gap: 0.45rem;
+        max-height: 310px;
+        overflow-y: auto;
+        padding-right: 4px;
     }
 
     .player-item {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: 1rem;
+        padding: 0.6rem 0.85rem;
         background: rgba(0, 0, 0, 0.2);
         border-radius: var(--brutal-radius);
         border: var(--brutal-border);
         box-shadow: var(--brutal-shadow);
         transition: all 0.2s ease;
-        margin-bottom: 0.5rem;
+        margin-bottom: 0;
     }
 
     [data-theme="dark"] .player-item {
@@ -352,7 +434,7 @@ h1 {
     .empty-state {
         text-align: center;
         color: var(--text-muted);
-        padding: 2rem;
+        padding: 0.85rem 1rem;
         font-style: italic;
     }
 
@@ -972,6 +1054,7 @@ h1 {
     vertical-align: middle;
     margin-left: 5px;
     font-weight: bold;
+    text-shadow: none;
     letter-spacing: 1px;
 }
 
@@ -1087,10 +1170,84 @@ h1 {
     cursor: pointer;
 }
 
+.inline-feedback:empty,
+#players-list:empty {
+    display: none;
+}
+
+.registered-roster {
+    margin-top: 0.85rem;
+    padding-top: 0.75rem;
+    border-top: 2px dashed var(--border);
+}
+
+.registered-roster-title {
+    font-size: 0.78rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 0.45rem;
+    letter-spacing: 0.4px;
+}
+
+.registered-roster-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+    gap: 0.35rem;
+    max-height: 155px;
+    overflow-y: auto;
+}
+
+.roster-chip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+    padding: 0.3rem 0.55rem;
+    background: var(--bg);
+    border: 2px solid var(--border);
+    font-size: 0.8rem;
+    font-weight: 700;
+    min-width: 0;
+}
+
+.roster-chip.is-me {
+    border-color: var(--primary);
+    box-shadow: 2px 2px 0px var(--primary);
+}
+
+.roster-chip-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.roster-chip-elo {
+    color: var(--text-muted);
+    font-size: 0.74rem;
+    flex-shrink: 0;
+}
+
+.offer-conditional-inputs {
+    display: flex;
+    gap: 10px;
+    margin-top: 8px;
+}
+
+.offer-conditional-inputs:not(:has(input:not([style*="display: none"]):not([style*="display:none"]))) {
+    margin-top: 0;
+}
+
+#open-offers,
+#active-games {
+    max-height: 280px;
+    overflow-y: auto;
+}
+
 .alltime-table-wrap {
     width: 100%;
     overflow-x: auto;
-    max-height: 420px;
+    max-height: 310px;
     overflow-y: auto;
 }
 
@@ -1375,7 +1532,8 @@ h1 {
 }
 
 .getting-started-card {
-    margin-bottom: 1.75rem;
+    margin-bottom: 1.25rem;
+    padding: 1.1rem 1.25rem;
     background: var(--bg-card);
     border: var(--brutal-border);
     box-shadow: var(--brutal-shadow);
@@ -1760,10 +1918,16 @@ body.tutorial-active-top .message {
     bottom: auto !important;
     transform: translateX(-50%);
     width: min(920px, calc(100vw - 32px));
-    max-height: min(46vh, 430px);
+    max-height: min(72vh, 580px);
     overflow-y: auto;
-    padding: 0.95rem 1.25rem;
-    gap: 0.55rem;
+    padding: 0.85rem 1.15rem;
+    gap: 0.5rem;
+}
+
+.tutorial-coach.coach-wide-top .tutorial-option-card {
+    padding: 0.5rem 0.72rem;
+    font-size: 0.82rem;
+    line-height: 1.35;
 }
 
 .tutorial-dual-options {
@@ -2383,12 +2547,14 @@ body.tutorial-active-top .message {
 }
 
 .variant-guide-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-    gap: 1rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.9rem;
 }
 
 .variant-guide-card {
+    flex: 1 1 290px;
+    min-width: 0;
     background: var(--bg);
     border: 2px solid var(--border);
     border-top: 5px solid var(--border);
@@ -2398,6 +2564,10 @@ body.tutorial-active-top .message {
     gap: 0.5rem;
     transition: transform 0.15s ease, box-shadow 0.15s ease;
     scroll-margin-top: 2rem;
+}
+
+#info-geometries + .variant-guide-grid .variant-guide-card {
+    flex: 1 1 350px;
 }
 
 .variant-guide-card:hover {
