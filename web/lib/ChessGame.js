@@ -1413,14 +1413,28 @@ class ChessGame {
                         }
                         const bestMove = selectedMove.move;
 
-                        // Responsive thinking delay capped so long time controls never stall bots
-                        const divisor = this.variantStrategies.some(s => s.hasCooldowns && s.hasCooldowns()) ? 1000 : 250;
+                        // Responsive, non-instant thinking delay capped so long time controls never stall bots
+                        const safeTimeRemaining = (typeof currentTimeRemaining === 'number' && Number.isFinite(currentTimeRemaining) && currentTimeRemaining >= 0)
+                            ? currentTimeRemaining
+                            : 60000;
+                        const hasCooldowns = this.variantStrategies.some(s => s.hasCooldowns && s.hasCooldowns());
+                        const divisor = hasCooldowns ? 1000 : 250;
                         let thinkDelay;
                         if (computer.level === -1) {
-                            thinkDelay = Math.min(3000, Math.max(150, Math.floor(currentTimeRemaining / divisor) * 2) + 400);
+                            thinkDelay = Math.min(3000, Math.max(100, Math.floor(safeTimeRemaining / divisor) * 2) + 1000);
+                            if (!hasCooldowns && safeTimeRemaining < 20000 && typeof computer.computeTargetThinkTime === 'function') {
+                                thinkDelay = Math.min(thinkDelay, computer.computeTargetThinkTime(safeTimeRemaining, this.variant));
+                            }
+                        } else if (computer.level === 0) {
+                            const consistencyTime = Math.max(50, Math.floor(safeTimeRemaining / divisor));
+                            const minTarget = typeof computer.computeTargetThinkTime === 'function'
+                                ? computer.computeTargetThinkTime(safeTimeRemaining, this.variant)
+                                : 1100;
+                            thinkDelay = Math.min(2800, Math.max(minTarget, consistencyTime * 5));
                         } else {
-                            const consistencyTime = Math.max(50, Math.floor(currentTimeRemaining / divisor));
-                            thinkDelay = Math.min(2500, Math.max(200, consistencyTime));
+                            thinkDelay = typeof computer.computeTargetThinkTime === 'function'
+                                ? computer.computeTargetThinkTime(safeTimeRemaining, this.variant)
+                                : 1100;
                         }
                         console.log(`[COMPUTER] Level ${computer.level}: Selected move ${bestMove}, thinking for ${thinkDelay}ms`);
 

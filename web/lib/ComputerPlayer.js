@@ -26,6 +26,9 @@ class ComputerPlayer {
         this.lastEvaluation = 0;
         this.lastWdl = { w: 0, d: 0, l: 0 };
         this.pendingCallback = null;
+        this.artificialThinkTimeout = null;
+        this.pendingDelayedCallback = null;
+        this.currentTargetThinkTime = 0;
         this.moveHistory = [];  // Track recent moves for consistency check
         this.thinkingStartTime = 0;
         this.heartbeatInterval = null;
@@ -95,6 +98,48 @@ class ComputerPlayer {
 
     getLastEvaluation() {
         return this.lastEvaluation || 0;
+    }
+
+    /**
+     * Compute a realistic, clock-aware artificial thinking duration (ms)
+     * so no CPU level ever replies instantaneously or lands inside a single
+     * 1s UI poll tick on normal clocks.
+     */
+    computeTargetThinkTime(remainingTimeMs = 60000, variant = 'standard') {
+        const safeRemaining = (typeof remainingTimeMs === 'number' && Number.isFinite(remainingTimeMs) && remainingTimeMs >= 0)
+            ? remainingTimeMs
+            : 60000;
+        const isKungFu = String(variant || '').toLowerCase().includes('kungfu');
+        if (isKungFu) {
+            return Math.round(425 * (0.85 + Math.random() * 0.3));
+        }
+
+        const consistencyTime = Math.max(50, Math.floor(safeRemaining / 250));
+        let minFloor;
+        if (safeRemaining >= 20000) {
+            minFloor = 1100;
+        } else if (safeRemaining >= 1000) {
+            minFloor = Math.max(250, Math.floor(safeRemaining * 0.055));
+        } else {
+            minFloor = Math.max(120, Math.floor(safeRemaining * 0.25));
+        }
+
+        const baseTarget = Math.min(2400, Math.max(minFloor, consistencyTime * 4));
+        const jitter = 0.85 + Math.random() * 0.3;
+        return Math.min(2800, Math.max(minFloor, Math.round(baseTarget * jitter)));
+    }
+
+    scheduleDelayedResponse(onComplete, fallbackCallback, delayMs) {
+        if (this.artificialThinkTimeout) {
+            clearTimeout(this.artificialThinkTimeout);
+            this.artificialThinkTimeout = null;
+        }
+        this.pendingDelayedCallback = fallbackCallback;
+        this.artificialThinkTimeout = setTimeout(() => {
+            this.artificialThinkTimeout = null;
+            this.pendingDelayedCallback = null;
+            onComplete();
+        }, delayMs);
     }
 
     init(workerVariant = 'standard') {
@@ -172,12 +217,19 @@ class ComputerPlayer {
         if (this.startupFallbackTimeout) { clearTimeout(this.startupFallbackTimeout); this.startupFallbackTimeout = null; }
         if (this.safetyTimeout) { clearTimeout(this.safetyTimeout); this.safetyTimeout = null; }
         if (this.ponderStopTimeout) { clearTimeout(this.ponderStopTimeout); this.ponderStopTimeout = null; }
+        if (this.artificialThinkTimeout) { clearTimeout(this.artificialThinkTimeout); this.artificialThinkTimeout = null; }
 
         // Bug 3 fix: Fire pending callback so scheduleComputerMove can retry
         if (this.pendingCallback) {
             console.error('[COMPUTER] Worker terminated with pending callback — firing with null move');
             const cb = this.pendingCallback;
             this.pendingCallback = null;
+            try { cb({ move: null, evaluation: 0 }); } catch (e) { /* ignore */ }
+        }
+        if (this.pendingDelayedCallback) {
+            console.error('[COMPUTER] Worker terminated during artificial thinking delay — firing with null move');
+            const cb = this.pendingDelayedCallback;
+            this.pendingDelayedCallback = null;
             try { cb({ move: null, evaluation: 0 }); } catch (e) { /* ignore */ }
         }
         // Also handle queued ponder request
@@ -431,32 +483,46 @@ class ComputerPlayer {
                 // Clear safety timeout since we got a bestmove
                 if (this.safetyTimeout) { clearTimeout(this.safetyTimeout); this.safetyTimeout = null; }
 
-                console.log(`[COMPUTER] Move '${move}' confirmed after ${thinkingTime}ms. Playing immediately.`);
+                const targetThinkTime = this.currentTargetThinkTime || 0;
+                this.currentTargetThinkTime = 0;
 
                 // Parse Fairy-Stockfish Crazyhouse drops (e.g. N@e4 or P@e4)
+                let payload;
                 if (move && move.includes('@')) {
                     const [pieceChar, square] = move.split('@');
                     const charMap = { 'p': 'pawn', 'n': 'knight', 'b': 'bishop', 'r': 'rook', 'q': 'queen' };
                     const pieceType = charMap[pieceChar.toLowerCase()];
                     const x = square.charCodeAt(0) - 97;
                     const y = 8 - parseInt(square[1]);
-                    
-                    callback({
+
+                    payload = {
                         move,
                         evaluation: this.lastEvaluation,
                         wdl: this.lastWdl,
                         isDrop: true,
                         pieceType,
                         x, y
-                    });
+                    };
                 } else {
-                    callback({ move, evaluation: this.lastEvaluation, wdl: this.lastWdl });
+                    payload = { move, evaluation: this.lastEvaluation, wdl: this.lastWdl };
                 }
 
-                if (this.pendingRequest) {
-                    const req = this.pendingRequest;
-                    this.pendingRequest = null;
-                    this.getBestMove(req.fen, req.callback, req.remainingTimeMs, req.variant);
+                const finish = () => {
+                    callback(payload);
+                    if (this.pendingRequest) {
+                        const req = this.pendingRequest;
+                        this.pendingRequest = null;
+                        this.getBestMove(req.fen, req.callback, req.remainingTimeMs, req.variant);
+                    }
+                };
+
+                const remainingWait = (move && move !== '(none)') ? Math.max(0, targetThinkTime - thinkingTime) : 0;
+                if (remainingWait > 0) {
+                    console.log(`[COMPUTER] Move '${move}' found in ${thinkingTime}ms — waiting ${remainingWait}ms more (target: ${targetThinkTime}ms).`);
+                    this.scheduleDelayedResponse(finish, callback, remainingWait);
+                } else {
+                    console.log(`[COMPUTER] Move '${move}' confirmed after ${thinkingTime}ms. Playing immediately.`);
+                    finish();
                 }
             }
         }
@@ -688,31 +754,48 @@ class ComputerPlayer {
      * - Wait thinking_time * 1.0 before returning
      */
     getBestMove(fen, callback, remainingTimeMs = 60000, variant = 'standard') {
+        const safeRemainingMs = (typeof remainingTimeMs === 'number' && Number.isFinite(remainingTimeMs) && remainingTimeMs >= 0)
+            ? remainingTimeMs
+            : 60000;
+        const isKungFu = String(variant || '').toLowerCase().includes('kungfu');
+
         // Use SimpleEngine only for level -1 and -0.5
         if (this.simpleEngine && (this.level === -1 || this.level === -0.5)) {
             if (this.level === -1) {
                 // Level -1: proportional delay + 1s bonus, capped at 3s so long clocks stay responsive
-                const divisor = String(variant).includes('kungfu') ? 1000 : 250;
-                const thinkDelay = Math.min(3000, Math.max(100, Math.floor(remainingTimeMs / divisor) * 2) + 1000);
+                const divisor = isKungFu ? 1000 : 250;
+                let thinkDelay = Math.min(3000, Math.max(100, Math.floor(safeRemainingMs / divisor) * 2) + 1000);
+                if (!isKungFu && safeRemainingMs < 20000) {
+                    thinkDelay = Math.min(thinkDelay, this.computeTargetThinkTime(safeRemainingMs, variant));
+                }
 
                 console.log(`[COMPUTER] Level -1 (random), thinking for ${thinkDelay}ms (base + 1s bonus)`);
 
-                setTimeout(() => {
+                this.scheduleDelayedResponse(() => {
                     this.simpleEngine.getRandomMove(fen, callback, variant);
-                }, thinkDelay);
+                }, callback, thinkDelay);
             } else {
                 // Level -0.5: Use SimpleEngine (minimax depth 2, basically material counting)
+                const targetThinkTime = this.computeTargetThinkTime(safeRemainingMs, variant);
                 const calcStart = Date.now();
                 this.simpleEngine.getMinimaxMove(fen, (result) => {
                     const calcTime = Date.now() - calcStart;
-                    const MAX_WAIT = 2500; // Cap at 2.5s to prevent sluggish moves
-                    const waitTime = Math.min(calcTime * 50, MAX_WAIT);
+                    const MAX_WAIT = 2800;
+                    const scaledWait = Math.min(calcTime * 50, 2500);
+                    const hasMove = Boolean(result && result.move);
+                    const waitTime = hasMove
+                        ? Math.min(MAX_WAIT, Math.max(scaledWait, Math.max(0, targetThinkTime - calcTime)))
+                        : 0;
 
-                    console.log(`[COMPUTER] Level -0.5 (minimax), calc took ${calcTime}ms, waiting ${waitTime}ms (50x, capped at ${MAX_WAIT}ms)`);
+                    console.log(`[COMPUTER] Level -0.5 (minimax), calc took ${calcTime}ms, waiting ${waitTime}ms (target: ${targetThinkTime}ms, cap: ${MAX_WAIT}ms)`);
 
-                    setTimeout(() => {
+                    if (waitTime > 0) {
+                        this.scheduleDelayedResponse(() => {
+                            callback(result);
+                        }, callback, waitTime);
+                    } else {
                         callback(result);
-                    }, waitTime);
+                    }
                 }, 2, variant);
             }
             return;
@@ -735,7 +818,7 @@ class ComputerPlayer {
             this.stoppingPonder = true;
             this.isPondering = false;
             // Queue this request to run after stop completes
-            this.pendingRequest = { fen, callback, remainingTimeMs, variant };
+            this.pendingRequest = { fen, callback, remainingTimeMs: safeRemainingMs, variant };
 
             // Bug 2 fix: Timeout for ponder-stop phase — if bestmove never comes, force proceed
             if (this.ponderStopTimeout) clearTimeout(this.ponderStopTimeout);
@@ -765,7 +848,7 @@ class ComputerPlayer {
 
         // Queue the request until the UCI handshake completes (readyok), with a 10s fallback.
         if (!this.isReady) {
-            this.pendingRequest = { fen, callback, remainingTimeMs, variant };
+            this.pendingRequest = { fen, callback, remainingTimeMs: safeRemainingMs, variant };
             if (this.startupFallbackTimeout) clearTimeout(this.startupFallbackTimeout);
             this.startupFallbackTimeout = setTimeout(() => {
                 this.startupFallbackTimeout = null;
@@ -812,8 +895,8 @@ class ComputerPlayer {
         // Standard: 1/250th of remaining time
         // Kung Fu: 1/1000th (4x faster sampling) to handle real-time pressure
         // No max cap - cumulative tracking handles oscillation prevention
-        const divisor = (variant === 'kungfu') ? 1000 : 250;
-        const consistencyTime = Math.max(50, Math.floor(remainingTimeMs / divisor));
+        const divisor = isKungFu ? 1000 : 250;
+        const consistencyTime = Math.max(50, Math.floor(safeRemainingMs / divisor));
 
         // Store for later use in consistency loop
         this.currentConsistencyTime = consistencyTime;
@@ -822,15 +905,18 @@ class ComputerPlayer {
         this.totalThinkingTime = 0;
         this.currentFen = fen; // Track for pondering
 
-        console.log(`[COMPUTER] Level ${this.level}, remaining: ${remainingTimeMs}ms, consistency: ${consistencyTime}ms`);
+        console.log(`[COMPUTER] Level ${this.level}, remaining: ${safeRemainingMs}ms, consistency: ${consistencyTime}ms`);
 
-        if (this.pendingCallback) {
+        if (this.pendingCallback || this.artificialThinkTimeout) {
             console.error('[COMPUTER] Overlapping request! Queuing new request and stopping current search.');
-            this.pendingRequest = { fen, callback, remainingTimeMs, variant };
-            this.sendCommand('stop');
+            this.pendingRequest = { fen, callback, remainingTimeMs: safeRemainingMs, variant };
+            if (this.pendingCallback) {
+                this.sendCommand('stop');
+            }
             return;
         }
         this.pendingCallback = callback;
+        this.currentTargetThinkTime = this.computeTargetThinkTime(safeRemainingMs, variant);
         this.thinkingStartTime = Date.now();
         this.moveHistory = [];
 
@@ -904,10 +990,18 @@ class ComputerPlayer {
                 const SimpleEngine = require('./SimpleEngine');
                 this.simpleEngine = new SimpleEngine();
             }
-            // Add a small delay for level 0 to simulate thinking
-            setTimeout(() => {
-                this.simpleEngine.getCrazyhouseMove(fen, reserve, callback, this.level);
-            }, 500);
+            const targetThinkTime = this.computeTargetThinkTime(remainingTimeMs, 'crazyhouse');
+            const calcStart = Date.now();
+            this.simpleEngine.getCrazyhouseMove(fen, reserve, (result) => {
+                const calcTime = Date.now() - calcStart;
+                const waitTime = (result && result.move) ? Math.max(0, targetThinkTime - calcTime) : 0;
+                if (waitTime > 0) {
+                    console.log(`[COMPUTER] Crazyhouse level ${this.level}: calc took ${calcTime}ms, waiting ${waitTime}ms more (target: ${targetThinkTime}ms).`);
+                    this.scheduleDelayedResponse(() => callback(result), callback, waitTime);
+                } else {
+                    callback(result);
+                }
+            }, this.level);
             return;
         }
 
@@ -951,6 +1045,9 @@ class ComputerPlayer {
         if (this.startupFallbackTimeout) { clearTimeout(this.startupFallbackTimeout); this.startupFallbackTimeout = null; }
         if (this.safetyTimeout) { clearTimeout(this.safetyTimeout); this.safetyTimeout = null; }
         if (this.ponderStopTimeout) { clearTimeout(this.ponderStopTimeout); this.ponderStopTimeout = null; }
+        if (this.artificialThinkTimeout) { clearTimeout(this.artificialThinkTimeout); this.artificialThinkTimeout = null; }
+        this.pendingDelayedCallback = null;
+        this.currentTargetThinkTime = 0;
         console.log('[COMPUTER] Engine reset for new game — worker remains alive');
     }
 }

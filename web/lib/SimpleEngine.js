@@ -604,6 +604,7 @@ class SimpleEngine {
      */
     getCrazyhouseMove(fen, reserve, callback, level = 0) {
         try {
+            const variant = 'crazyhouse';
             const { board, isWhiteTurn } = this.parseFEN(fen);
 
             // Get all legal regular moves
